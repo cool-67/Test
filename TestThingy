@@ -1,30 +1,20 @@
 
 --[[
-    Nameless UI v1.0
+    Nameless UI v1.0.0
     Lightweight Roblox Luau UI Library
-    Optional Lucide icon support
 
-    Example:
-        local Nameless = require(game.ReplicatedStorage.NamelessUI)
+    Features:
+    - Responsive window sizing
+    - Lucide icon support
+    - Tabs and sections
+    - Buttons, toggles, sliders
+    - Dropdowns, inputs, keybinds
+    - Notifications and themes
 
-        local Window = Nameless:CreateWindow({
-            Name = "Nameless",
-            Subtitle = "Universal Hub",
-        })
-
-        local Main = Window:CreateTab({
-            Name = "Main",
-            Icon = "house",
-        })
-
-        local Section = Main:CreateSection("Welcome")
-
-        Section:CreateButton({
-            Name = "Print hello",
-            Callback = function()
-                print("Hello from Nameless UI")
-            end
-        })
+    Executor loader:
+    local Nameless = loadstring(game:HttpGet(
+        "https://raw.githubusercontent.com/cool-67/Test/refs/heads/main/TestThingy"
+    ))()
 ]]
 
 local Nameless = {}
@@ -35,8 +25,6 @@ Nameless.Version = "1.0.0"
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
-
---// Theme
 
 local DEFAULT_THEME = {
     Background = Color3.fromRGB(16, 17, 24),
@@ -52,100 +40,41 @@ local DEFAULT_THEME = {
     Danger = Color3.fromRGB(248, 113, 113),
 }
 
---// Lucide icon system
+--// Lucide icon database
+local LUCIDE_URL =
+    "https://cdn.jsdelivr.net/gh/Orvez83/IconFinder@main/Icons/Lucide.lua"
 
-Nameless.LucideURL =
-    "https://raw.githubusercontent.com/xxpwnxxx420lord/Lucide.Lua/refs/heads/main/lucide.lua"
-
-Nameless.Lucide = nil
-Nameless.LucideLoaded = false
-Nameless.IconCache = {}
+local LucideIcons = {}
 
 local function loadLucide()
-    if Nameless.LucideLoaded then
-        return Nameless.Lucide ~= nil
-    end
-
-    Nameless.LucideLoaded = true
-
-    if type(loadstring) ~= "function"
-        or type(makefolder) ~= "function"
-        or type(isfile) ~= "function"
-        or type(writefile) ~= "function"
-        or type(getcustomasset) ~= "function" then
-
-        warn("[Nameless UI] Lucide is unavailable in this environment.")
-        return false
-    end
-
     local success, result = pcall(function()
-        local source = game:HttpGet(Nameless.LucideURL, true)
-        local chunk = loadstring(source)
+        local source = game:HttpGet(LUCIDE_URL)
+        local loader = loadstring(source)
 
-        assert(chunk, "Could not compile Lucide loader")
+        assert(loader, "Lucide source could not compile")
 
-        return chunk()
+        return loader()
     end)
 
-    if success
-        and type(result) == "table"
-        and type(result.geticon) == "function" then
-
-        Nameless.Lucide = result
-        return true
+    if success and typeof(result) == "table" then
+        LucideIcons = result
+        print("[Nameless UI] Lucide icons loaded")
+    else
+        warn("[Nameless UI] Lucide loading failed: " .. tostring(result))
     end
-
-    warn("[Nameless UI] Lucide failed to load: " .. tostring(result))
-    return false
 end
 
-function Nameless:EnableLucide()
-    return loadLucide()
+loadLucide()
+
+function Nameless:GetIcon(name)
+    return LucideIcons[name]
 end
 
-function Nameless:GetIcon(name, options)
-    options = options or {}
-
-    if not self.Lucide and not loadLucide() then
-        return nil
-    end
-
-    name = tostring(name or "circle")
-
-    local size = tonumber(options.Size) or 64
-    local color = options.Color or "#ffffff"
-    local strokeWidth = tonumber(options.StrokeWidth) or 2
-
-    local cacheKey = table.concat({
-        name,
-        tostring(size),
-        tostring(color),
-        tostring(strokeWidth),
-    }, "_")
-
-    if self.IconCache[cacheKey] then
-        return self.IconCache[cacheKey]
-    end
-
-    local success, asset = pcall(function()
-        return self.Lucide:geticon(name, {
-            size = size,
-            color = color,
-            stroke_width = strokeWidth,
-        })
-    end)
-
-    if success and asset then
-        self.IconCache[cacheKey] = asset
-        return asset
-    end
-
-    warn("[Nameless UI] Could not generate icon: " .. name)
-    return nil
+function Nameless:GetIcons()
+    return LucideIcons
 end
 
---// Utility functions
-
+--// Utilities
 local function make(className, properties, parent)
     local object = Instance.new(className)
 
@@ -159,7 +88,7 @@ end
 
 local function corner(parent, radius)
     return make("UICorner", {
-        CornerRadius = UDim.new(0, radius or 8),
+        CornerRadius = UDim.new(0, radius or 8)
     }, parent)
 end
 
@@ -220,8 +149,7 @@ local function safeCallback(callback, ...)
     end
 end
 
---// Theme API
-
+--// Theme
 function Nameless:SetTheme(theme)
     for key, value in pairs(theme or {}) do
         if DEFAULT_THEME[key] ~= nil then
@@ -241,7 +169,6 @@ function Nameless:GetTheme()
 end
 
 --// Window
-
 function Nameless:CreateWindow(options)
     options = options or {}
 
@@ -258,11 +185,27 @@ function Nameless:CreateWindow(options)
         ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
     }, playerGui)
 
+    local camera = workspace.CurrentCamera
+    local viewport = camera and camera.ViewportSize or Vector2.new(1280, 720)
+
+    local isCustomSize = options.Size ~= nil
+
+    local function getWindowSize()
+        if isCustomSize then
+            return options.Size
+        end
+
+        local width = math.clamp(viewport.X - 24, 300, 680)
+        local height = math.clamp(viewport.Y - 40, 280, 440)
+
+        return UDim2.fromOffset(width, height)
+    end
+
     local root = make("Frame", {
         Name = "Window",
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5),
-        Size = options.Size or UDim2.fromOffset(680, 440),
+        Size = getWindowSize(),
         BackgroundColor3 = theme.Background,
         BorderSizePixel = 0,
         ClipsDescendants = true,
@@ -271,7 +214,9 @@ function Nameless:CreateWindow(options)
     corner(root, 12)
     stroke(root, theme.Border, 0.15)
 
-    --// Topbar
+    local function getSidebarWidth()
+        return root.AbsoluteSize.X < 460 and 112 or 164
+    end
 
     local topbar = make("Frame", {
         Name = "Topbar",
@@ -303,7 +248,7 @@ function Nameless:CreateWindow(options)
 
     local close = make("TextButton", {
         Name = "Close",
-        Text = "×",
+        Text = "",
         TextSize = 23,
         Font = Enum.Font.Gotham,
         TextColor3 = theme.Muted,
@@ -316,24 +261,33 @@ function Nameless:CreateWindow(options)
 
     corner(close, 8)
 
+    local closeIconAsset = Nameless:GetIcon("x")
+
+    if closeIconAsset then
+        make("ImageLabel", {
+            BackgroundTransparency = 1,
+            Image = closeIconAsset,
+            ImageColor3 = theme.Muted,
+            Size = UDim2.fromOffset(16, 16),
+            Position = UDim2.fromScale(0.25, 0.25),
+        }, close)
+    else
+        close.Text = "×"
+    end
+
     close.MouseButton1Click:Connect(function()
         screenGui:Destroy()
     end)
 
     close.MouseEnter:Connect(function()
-        tween(close, 0.12, {
-            TextColor3 = theme.Danger,
-        })
+        tween(close, 0.12, {TextColor3 = theme.Danger})
     end)
 
     close.MouseLeave:Connect(function()
-        tween(close, 0.12, {
-            TextColor3 = theme.Muted,
-        })
+        tween(close, 0.12, {TextColor3 = theme.Muted})
     end)
 
     --// Dragging
-
     local dragging = false
     local dragInput
     local dragStart
@@ -376,16 +330,11 @@ function Nameless:CreateWindow(options)
         end
     end)
 
-    screenGui.Destroying:Connect(function()
-        dragConnection:Disconnect()
-    end)
-
     --// Sidebar
-
     local sidebar = make("Frame", {
         Name = "Sidebar",
         Position = UDim2.fromOffset(0, 54),
-        Size = UDim2.new(0, 164, 1, -54),
+        Size = UDim2.new(0, getSidebarWidth(), 1, -54),
         BackgroundColor3 = theme.Sidebar,
         BorderSizePixel = 0,
     }, root)
@@ -409,15 +358,55 @@ function Nameless:CreateWindow(options)
 
     addPadding(tabList, 10, 10, 4, 4)
 
-    --// Content
-
     local content = make("Frame", {
         Name = "Content",
-        Position = UDim2.fromOffset(164, 54),
-        Size = UDim2.new(1, -164, 1, -54),
+        Position = UDim2.fromOffset(getSidebarWidth(), 54),
+        Size = UDim2.new(1, -getSidebarWidth(), 1, -54),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
     }, root)
+
+    local function updateResponsive()
+        if not root.Parent then
+            return
+        end
+
+        local width = getSidebarWidth()
+
+        sidebar.Size = UDim2.new(0, width, 1, -54)
+        content.Position = UDim2.fromOffset(width, 54)
+        content.Size = UDim2.new(1, -width, 1, -54)
+    end
+
+    local viewportConnection
+
+    local function bindCamera(newCamera)
+        if viewportConnection then
+            viewportConnection:Disconnect()
+        end
+
+        camera = newCamera
+
+        if camera then
+            viewport = camera.ViewportSize
+
+            viewportConnection = camera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+                viewport = camera.ViewportSize
+
+                if not isCustomSize then
+                    root.Size = getWindowSize()
+                end
+
+                updateResponsive()
+            end)
+        end
+    end
+
+    local cameraConnection = workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+        bindCamera(workspace.CurrentCamera)
+    end)
+
+    bindCamera(camera)
 
     local window = {
         ScreenGui = screenGui,
@@ -430,7 +419,6 @@ function Nameless:CreateWindow(options)
     }
 
     --// Notifications
-
     function window:Notify(config)
         config = config or {}
 
@@ -485,16 +473,11 @@ function Nameless:CreateWindow(options)
         body.Size = UDim2.new(1, -24, 0, 28)
         body.TextWrapped = true
 
-        tween(card, 0.2, {
-            BackgroundTransparency = 0,
-        })
+        tween(card, 0.2, {BackgroundTransparency = 0})
 
         task.delay(config.Duration or 3, function()
             if card.Parent then
-                tween(card, 0.18, {
-                    BackgroundTransparency = 1,
-                })
-
+                tween(card, 0.18, {BackgroundTransparency = 1})
                 task.wait(0.2)
                 card:Destroy()
             end
@@ -502,11 +485,11 @@ function Nameless:CreateWindow(options)
     end
 
     --// Tabs
-
     function window:CreateTab(tabOptions)
         tabOptions = tabOptions or {}
 
         local tabName = tabOptions.Name or ("Tab " .. (#self.Tabs + 1))
+        local iconName = tabOptions.Icon or "circle"
 
         local tabButton = make("TextButton", {
             Name = tabName .. "Button",
@@ -519,33 +502,23 @@ function Nameless:CreateWindow(options)
 
         corner(tabButton, 7)
 
-        --// Lucide icon with fallback
-
-        local iconName = tabOptions.Icon or "circle"
-
-        local iconAsset = Nameless:GetIcon(iconName, {
-            Size = 64,
-            Color = "#ffffff",
-            StrokeWidth = 2,
-        })
-
+        local iconAsset = Nameless:GetIcon(iconName)
         local icon
 
         if iconAsset then
             icon = make("ImageLabel", {
-                Name = "TabIcon",
+                Name = "Icon",
                 BackgroundTransparency = 1,
                 Image = iconAsset,
                 ImageColor3 = theme.Muted,
-                ImageTransparency = 0,
+                Size = UDim2.fromOffset(18, 18),
+                Position = UDim2.fromOffset(13, 10),
                 ScaleType = Enum.ScaleType.Fit,
-                Position = UDim2.fromOffset(12, 8),
-                Size = UDim2.fromOffset(22, 22),
             }, tabButton)
         else
             icon = textLabel(
                 tabButton,
-                "•",
+                iconName,
                 15,
                 theme.Muted,
                 Enum.Font.GothamBold
@@ -591,6 +564,9 @@ function Nameless:CreateWindow(options)
             Button = tabButton,
             Page = page,
             Sections = {},
+            Label = tabText,
+            IconLabel = icon,
+            IconImage = iconAsset and icon or nil,
         }
 
         function tab:Select()
@@ -598,13 +574,13 @@ function Nameless:CreateWindow(options)
                 other.Page.Visible = false
 
                 tween(other.Button, 0.14, {
-                    BackgroundColor3 = theme.Sidebar,
+                    BackgroundColor3 = theme.Sidebar
                 })
 
                 other.Label.TextColor3 = theme.Muted
 
-                if other.IconLabel:IsA("ImageLabel") then
-                    other.IconLabel.ImageColor3 = theme.Muted
+                if other.IconImage then
+                    other.IconImage.ImageColor3 = theme.Muted
                 else
                     other.IconLabel.TextColor3 = theme.Muted
                 end
@@ -613,13 +589,13 @@ function Nameless:CreateWindow(options)
             page.Visible = true
 
             tween(tabButton, 0.14, {
-                BackgroundColor3 = theme.SurfaceHover,
+                BackgroundColor3 = theme.SurfaceHover
             })
 
             tabText.TextColor3 = theme.Text
 
-            if icon:IsA("ImageLabel") then
-                icon.ImageColor3 = theme.Accent
+            if tab.IconImage then
+                tab.IconImage.ImageColor3 = theme.Accent
             else
                 icon.TextColor3 = theme.Accent
             end
@@ -627,11 +603,7 @@ function Nameless:CreateWindow(options)
             window.ActiveTab = tab
         end
 
-        tab.Label = tabText
-        tab.IconLabel = icon
-
         --// Sections
-
         function tab:CreateSection(sectionName)
             local sectionFrame = make("Frame", {
                 Name = sectionName or "Section",
@@ -683,7 +655,6 @@ function Nameless:CreateWindow(options)
             end
 
             --// Label
-
             function section:CreateLabel(config)
                 config = typeof(config) == "table"
                     and config
@@ -711,7 +682,6 @@ function Nameless:CreateWindow(options)
             end
 
             --// Button
-
             function section:CreateButton(config)
                 config = config or {}
 
@@ -733,13 +703,13 @@ function Nameless:CreateWindow(options)
 
                 button.MouseEnter:Connect(function()
                     tween(button, 0.12, {
-                        BackgroundColor3 = theme.Accent,
+                        BackgroundColor3 = theme.Accent
                     })
                 end)
 
                 button.MouseLeave:Connect(function()
                     tween(button, 0.12, {
-                        BackgroundColor3 = theme.SurfaceHover,
+                        BackgroundColor3 = theme.SurfaceHover
                     })
                 end)
 
@@ -757,7 +727,6 @@ function Nameless:CreateWindow(options)
             end
 
             --// Toggle
-
             function section:CreateToggle(config)
                 config = config or {}
 
@@ -800,13 +769,13 @@ function Nameless:CreateWindow(options)
                     value = nextValue == true
 
                     tween(track, 0.14, {
-                        BackgroundColor3 = value and theme.Accent or theme.Border,
+                        BackgroundColor3 = value and theme.Accent or theme.Border
                     })
 
                     tween(knob, 0.14, {
                         Position = value
                             and UDim2.new(1, -20, 0.5, -8)
-                            or UDim2.fromOffset(3, 3),
+                            or UDim2.fromOffset(3, 3)
                     })
 
                     if fire ~= false then
@@ -832,7 +801,6 @@ function Nameless:CreateWindow(options)
             end
 
             --// Slider
-
             function section:CreateSlider(config)
                 config = config or {}
 
@@ -858,7 +826,6 @@ function Nameless:CreateWindow(options)
                     theme.Text
                 )
 
-                label.Position = UDim2.fromOffset(0, 0)
                 label.Size = UDim2.new(1, -55, 0, 20)
 
                 local valueText = textLabel(
@@ -881,12 +848,13 @@ function Nameless:CreateWindow(options)
 
                 corner(bar, 8)
 
-                local alpha = (value - minimum) / (maximum - minimum)
-
                 local fill = make("Frame", {
                     BackgroundColor3 = theme.Accent,
                     BorderSizePixel = 0,
-                    Size = UDim2.new(alpha, 0, 1, 0),
+                    Size = UDim2.new(
+                        (value - minimum) / (maximum - minimum),
+                        0, 1, 0
+                    ),
                 }, bar)
 
                 corner(fill, 8)
@@ -895,7 +863,10 @@ function Nameless:CreateWindow(options)
                     BackgroundColor3 = Color3.new(1, 1, 1),
                     BorderSizePixel = 0,
                     AnchorPoint = Vector2.new(0.5, 0.5),
-                    Position = UDim2.new(alpha, 0, 0.5, 0),
+                    Position = UDim2.new(
+                        (value - minimum) / (maximum - minimum),
+                        0, 0.5, 0
+                    ),
                     Size = UDim2.fromOffset(13, 13),
                 }, bar)
 
@@ -904,12 +875,16 @@ function Nameless:CreateWindow(options)
                 local draggingSlider = false
 
                 local function set(nextValue, fire)
-                    value = math.clamp(nextValue, minimum, maximum)
+                    value = math.clamp(
+                        tonumber(nextValue) or minimum,
+                        minimum,
+                        maximum
+                    )
 
-                    local newAlpha = (value - minimum) / (maximum - minimum)
+                    local alpha = (value - minimum) / (maximum - minimum)
 
-                    fill.Size = UDim2.new(newAlpha, 0, 1, 0)
-                    knob.Position = UDim2.new(newAlpha, 0, 0.5, 0)
+                    fill.Size = UDim2.new(alpha, 0, 1, 0)
+                    knob.Position = UDim2.new(alpha, 0, 0.5, 0)
 
                     valueText.Text = tostring(
                         math.floor(value * 100 + 0.5) / 100
@@ -921,26 +896,25 @@ function Nameless:CreateWindow(options)
                 end
 
                 local function update(input)
-                    local barWidth = bar.AbsoluteSize.X
-
-                    if barWidth <= 0 then
+                    if bar.AbsoluteSize.X <= 0 then
                         return
                     end
 
-                    local newAlpha = math.clamp(
-                        (input.Position.X - bar.AbsolutePosition.X) / barWidth,
+                    local alpha = math.clamp(
+                        (input.Position.X - bar.AbsolutePosition.X)
+                            / bar.AbsoluteSize.X,
                         0,
                         1
                     )
 
-                    local raw = minimum + (maximum - minimum) * newAlpha
+                    local raw = minimum + (maximum - minimum) * alpha
                     local step = tonumber(config.Increment) or 1
 
-                    if step > 0 then
-                        raw = math.floor(raw / step + 0.5) * step
+                    if step <= 0 then
+                        step = 1
                     end
 
-                    set(raw)
+                    set(math.floor(raw / step + 0.5) * step)
                 end
 
                 bar.InputBegan:Connect(function(input)
@@ -952,16 +926,18 @@ function Nameless:CreateWindow(options)
                     end
                 end)
 
-                local sliderChanged = UserInputService.InputChanged:Connect(function(input)
+                local changedConnection = UserInputService.InputChanged:Connect(function(input)
                     if draggingSlider
-                        and (input.UserInputType == Enum.UserInputType.MouseMovement
-                        or input.UserInputType == Enum.UserInputType.Touch) then
+                        and (
+                            input.UserInputType == Enum.UserInputType.MouseMovement
+                            or input.UserInputType == Enum.UserInputType.Touch
+                        ) then
 
                         update(input)
                     end
                 end)
 
-                local sliderEnded = UserInputService.InputEnded:Connect(function(input)
+                local endedConnection = UserInputService.InputEnded:Connect(function(input)
                     if input.UserInputType == Enum.UserInputType.MouseButton1
                         or input.UserInputType == Enum.UserInputType.Touch then
 
@@ -975,18 +951,17 @@ function Nameless:CreateWindow(options)
                     end,
 
                     Set = function(_, v)
-                        set(tonumber(v) or minimum)
+                        set(v)
                     end,
 
                     Destroy = function()
-                        sliderChanged:Disconnect()
-                        sliderEnded:Disconnect()
+                        changedConnection:Disconnect()
+                        endedConnection:Disconnect()
                     end,
                 }
             end
 
             --// Dropdown
-
             function section:CreateDropdown(config)
                 config = config or {}
 
@@ -1032,15 +1007,23 @@ function Nameless:CreateWindow(options)
                 choice.Position = UDim2.fromOffset(10, 17)
                 choice.Size = UDim2.new(1, -28, 0, 17)
 
-                local arrow = textLabel(
-                    button,
-                    "⌄",
-                    15,
-                    theme.Muted
-                )
+                local arrowAsset = Nameless:GetIcon("chevron-down")
+                local arrow
 
-                arrow.Position = UDim2.new(1, -25, 0, 8)
-                arrow.Size = UDim2.fromOffset(18, 22)
+                if arrowAsset then
+                    arrow = make("ImageLabel", {
+                        BackgroundTransparency = 1,
+                        Image = arrowAsset,
+                        ImageColor3 = theme.Muted,
+                        Position = UDim2.new(1, -25, 0, 10),
+                        Size = UDim2.fromOffset(16, 16),
+                        ZIndex = 4,
+                    }, button)
+                else
+                    arrow = textLabel(button, "⌄", 15, theme.Muted)
+                    arrow.Position = UDim2.new(1, -25, 0, 8)
+                    arrow.Size = UDim2.fromOffset(18, 22)
+                end
 
                 local optionHolder = make("Frame", {
                     BackgroundColor3 = theme.Surface,
@@ -1056,7 +1039,7 @@ function Nameless:CreateWindow(options)
                 stroke(optionHolder, theme.Border, 0.1)
 
                 make("UIListLayout", {
-                    Padding = UDim.new(0, 2),
+                    Padding = UDim.new(0, 2)
                 }, optionHolder)
 
                 local function set(value, fire)
@@ -1073,47 +1056,38 @@ function Nameless:CreateWindow(options)
                     optionHolder.Visible = false
                     optionHolder.Size = UDim2.new(1, 0, 0, 0)
                     row.Size = UDim2.new(1, 0, 0, 38)
-                    arrow.Text = "⌄"
                 end
 
-                local function refresh(newOptions)
-                    options = newOptions or {}
+                local function addOption(index, option)
+                    local optionButton = make("TextButton", {
+                        Text = tostring(option),
+                        TextColor3 = theme.Text,
+                        TextSize = 11,
+                        Font = Enum.Font.Gotham,
+                        BackgroundColor3 = theme.Surface,
+                        BorderSizePixel = 0,
+                        Size = UDim2.new(1, 0, 0, 27),
+                        LayoutOrder = index,
+                        ZIndex = 9,
+                    }, optionHolder)
 
-                    for _, child in ipairs(optionHolder:GetChildren()) do
-                        if child:IsA("TextButton") then
-                            child:Destroy()
-                        end
-                    end
+                    optionButton.MouseButton1Click:Connect(function()
+                        set(option)
+                        closeDropdown()
+                    end)
 
-                    for index, option in ipairs(options) do
-                        local optionButton = make("TextButton", {
-                            Text = tostring(option),
-                            TextColor3 = theme.Text,
-                            TextSize = 11,
-                            Font = Enum.Font.Gotham,
-                            BackgroundColor3 = theme.Surface,
-                            BorderSizePixel = 0,
-                            Size = UDim2.new(1, 0, 0, 27),
-                            LayoutOrder = index,
-                            ZIndex = 9,
-                        }, optionHolder)
+                    optionButton.MouseEnter:Connect(function()
+                        optionButton.BackgroundColor3 = theme.SurfaceHover
+                    end)
 
-                        optionButton.MouseButton1Click:Connect(function()
-                            set(option)
-                            closeDropdown()
-                        end)
-
-                        optionButton.MouseEnter:Connect(function()
-                            optionButton.BackgroundColor3 = theme.SurfaceHover
-                        end)
-
-                        optionButton.MouseLeave:Connect(function()
-                            optionButton.BackgroundColor3 = theme.Surface
-                        end)
-                    end
+                    optionButton.MouseLeave:Connect(function()
+                        optionButton.BackgroundColor3 = theme.Surface
+                    end)
                 end
 
-                refresh(options)
+                for index, option in ipairs(options) do
+                    addOption(index, option)
+                end
 
                 button.MouseButton1Click:Connect(function()
                     expanded = not expanded
@@ -1123,20 +1097,14 @@ function Nameless:CreateWindow(options)
                     local height = math.min(#options, 5) * 29 + 4
 
                     optionHolder.Size = UDim2.new(
-                        1,
-                        0,
-                        0,
+                        1, 0, 0,
                         expanded and height or 0
                     )
 
                     row.Size = UDim2.new(
-                        1,
-                        0,
-                        0,
+                        1, 0, 0,
                         expanded and (43 + height) or 38
                     )
-
-                    arrow.Text = expanded and "⌃" or "⌄"
                 end)
 
                 return {
@@ -1149,13 +1117,27 @@ function Nameless:CreateWindow(options)
                     end,
 
                     Refresh = function(_, newOptions)
-                        refresh(newOptions)
+                        options = newOptions or {}
+
+                        for _, child in ipairs(optionHolder:GetChildren()) do
+                            if child:IsA("TextButton") then
+                                child:Destroy()
+                            end
+                        end
+
+                        for index, option in ipairs(options) do
+                            addOption(index, option)
+                        end
+
+                        if expanded then
+                            local height = math.min(#options, 5) * 29 + 4
+                            optionHolder.Size = UDim2.new(1, 0, 0, height)
+                        end
                     end,
                 }
             end
 
             --// Input
-
             function section:CreateInput(config)
                 config = config or {}
 
@@ -1195,7 +1177,6 @@ function Nameless:CreateWindow(options)
             end
 
             --// Keybind
-
             function section:CreateKeybind(config)
                 config = config or {}
 
@@ -1279,7 +1260,7 @@ function Nameless:CreateWindow(options)
         tabButton.MouseEnter:Connect(function()
             if window.ActiveTab ~= tab then
                 tween(tabButton, 0.12, {
-                    BackgroundColor3 = theme.Surface,
+                    BackgroundColor3 = theme.Surface
                 })
             end
         end)
@@ -1287,7 +1268,7 @@ function Nameless:CreateWindow(options)
         tabButton.MouseLeave:Connect(function()
             if window.ActiveTab ~= tab then
                 tween(tabButton, 0.12, {
-                    BackgroundColor3 = theme.Sidebar,
+                    BackgroundColor3 = theme.Sidebar
                 })
             end
         end)
@@ -1299,9 +1280,20 @@ function Nameless:CreateWindow(options)
         return tab
     end
 
-    --// Window destruction
-
+    --// Destroy
     function window:Destroy()
+        if dragConnection then
+            dragConnection:Disconnect()
+        end
+
+        if viewportConnection then
+            viewportConnection:Disconnect()
+        end
+
+        if cameraConnection then
+            cameraConnection:Disconnect()
+        end
+
         screenGui:Destroy()
     end
 
