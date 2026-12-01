@@ -8,8 +8,11 @@
     - Lucide icon support
     - Tabs and sections
     - Buttons, toggles, sliders
-    - Dropdowns, inputs, keybinds
+    - Dropdowns with floating option menus
+    - Inputs and keybinds
     - Notifications and themes
+    - Minimize / restore button
+    - Close confirmation
 
     Executor loader:
     local Nameless = loadstring(game:HttpGet(
@@ -40,7 +43,7 @@ local DEFAULT_THEME = {
     Danger = Color3.fromRGB(248, 113, 113),
 }
 
---// Lucide icon database
+--// Lucide icons
 local LUCIDE_URL =
     "https://cdn.jsdelivr.net/gh/Orvez83/IconFinder@main/Icons/Lucide.lua"
 
@@ -183,6 +186,7 @@ function Nameless:CreateWindow(options)
         Name = options.GuiName or "NamelessUI",
         ResetOnSpawn = false,
         ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+        DisplayOrder = 100,
     }, playerGui)
 
     local camera = workspace.CurrentCamera
@@ -218,11 +222,13 @@ function Nameless:CreateWindow(options)
         return root.AbsoluteSize.X < 460 and 112 or 164
     end
 
+    --// Topbar
     local topbar = make("Frame", {
         Name = "Topbar",
         Size = UDim2.new(1, 0, 0, 54),
         BackgroundColor3 = theme.Surface,
         BorderSizePixel = 0,
+        ZIndex = 2,
     }, root)
 
     local title = textLabel(
@@ -234,7 +240,7 @@ function Nameless:CreateWindow(options)
     )
 
     title.Position = UDim2.fromOffset(18, 7)
-    title.Size = UDim2.new(1, -110, 0, 22)
+    title.Size = UDim2.new(1, -125, 0, 22)
 
     local subtitle = textLabel(
         topbar,
@@ -244,8 +250,41 @@ function Nameless:CreateWindow(options)
     )
 
     subtitle.Position = UDim2.fromOffset(19, 29)
-    subtitle.Size = UDim2.new(1, -110, 0, 16)
+    subtitle.Size = UDim2.new(1, -125, 0, 16)
 
+    --// Minimize button
+    local minimize = make("TextButton", {
+        Name = "Minimize",
+        Text = "",
+        BackgroundColor3 = theme.SurfaceHover,
+        BorderSizePixel = 0,
+        Size = UDim2.fromOffset(32, 32),
+        Position = UDim2.new(1, -82, 0, 11),
+        AutoButtonColor = false,
+        ZIndex = 3,
+    }, topbar)
+
+    corner(minimize, 8)
+
+    local minimizeIconAsset = Nameless:GetIcon("minus")
+
+    if minimizeIconAsset then
+        make("ImageLabel", {
+            BackgroundTransparency = 1,
+            Image = minimizeIconAsset,
+            ImageColor3 = theme.Muted,
+            Size = UDim2.fromOffset(16, 16),
+            Position = UDim2.fromScale(0.25, 0.25),
+            ZIndex = 4,
+        }, minimize)
+    else
+        minimize.Text = "−"
+        minimize.TextSize = 22
+        minimize.TextColor3 = theme.Muted
+        minimize.Font = Enum.Font.Gotham
+    end
+
+    --// Close button
     local close = make("TextButton", {
         Name = "Close",
         Text = "",
@@ -257,6 +296,7 @@ function Nameless:CreateWindow(options)
         Size = UDim2.fromOffset(32, 32),
         Position = UDim2.new(1, -44, 0, 11),
         AutoButtonColor = false,
+        ZIndex = 3,
     }, topbar)
 
     corner(close, 8)
@@ -270,24 +310,87 @@ function Nameless:CreateWindow(options)
             ImageColor3 = theme.Muted,
             Size = UDim2.fromOffset(16, 16),
             Position = UDim2.fromScale(0.25, 0.25),
+            ZIndex = 4,
         }, close)
     else
         close.Text = "×"
     end
 
-    close.MouseButton1Click:Connect(function()
-        screenGui:Destroy()
+    --// Floating restore button
+    local restoreButton = make("TextButton", {
+        Name = "NamelessRestore",
+        Text = "Nameless",
+        TextSize = 12,
+        Font = Enum.Font.GothamBold,
+        TextColor3 = theme.Text,
+        BackgroundColor3 = theme.Surface,
+        BackgroundTransparency = 0.2,
+        BorderSizePixel = 0,
+        AnchorPoint = Vector2.new(0.5, 0),
+        Position = UDim2.new(0.5, 0, 0, 10),
+        Size = UDim2.fromOffset(116, 34),
+        AutoButtonColor = false,
+        Visible = false,
+        ZIndex = 100,
+    }, screenGui)
+
+    corner(restoreButton, 10)
+    stroke(restoreButton, theme.Accent, 0.2)
+
+    --// Window state
+    local destroyed = false
+    local minimized = false
+
+    local window = {
+        ScreenGui = screenGui,
+        Frame = root,
+        Theme = theme,
+        Tabs = {},
+        ActiveTab = nil,
+    }
+
+    --// Minimize / restore
+    local function restoreWindow()
+        if destroyed then
+            return
+        end
+
+        minimized = false
+        restoreButton.Visible = false
+        root.Visible = true
+
+        root.BackgroundTransparency = 1
+        tween(root, 0.2, {
+            BackgroundTransparency = 0
+        })
+    end
+
+    local function minimizeWindow()
+        if destroyed or minimized then
+            return
+        end
+
+        minimized = true
+        root.Visible = false
+        restoreButton.Visible = true
+    end
+
+    minimize.MouseButton1Click:Connect(minimizeWindow)
+    restoreButton.MouseButton1Click:Connect(restoreWindow)
+
+    minimize.MouseEnter:Connect(function()
+        tween(minimize, 0.12, {
+            BackgroundColor3 = theme.Accent
+        })
     end)
 
-    close.MouseEnter:Connect(function()
-        tween(close, 0.12, {TextColor3 = theme.Danger})
+    minimize.MouseLeave:Connect(function()
+        tween(minimize, 0.12, {
+            BackgroundColor3 = theme.SurfaceHover
+        })
     end)
 
-    close.MouseLeave:Connect(function()
-        tween(close, 0.12, {TextColor3 = theme.Muted})
-    end)
-
-    --// Dragging
+    --// Dragging main window
     local dragging = false
     local dragInput
     local dragStart
@@ -328,6 +431,143 @@ function Nameless:CreateWindow(options)
                 startPosition.Y.Offset + delta.Y
             )
         end
+    end)
+
+    --// Dragging floating restore button
+    local restoreDragging = false
+    local restoreDragInput
+    local restoreDragStart
+    local restoreStartPosition
+
+    restoreButton.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+
+            restoreDragging = true
+            restoreDragStart = input.Position
+            restoreStartPosition = restoreButton.Position
+
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    restoreDragging = false
+                end
+            end)
+        end
+    end)
+
+    restoreButton.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement
+            or input.UserInputType == Enum.UserInputType.Touch then
+
+            restoreDragInput = input
+        end
+    end)
+
+    local restoreDragConnection = UserInputService.InputChanged:Connect(function(input)
+        if restoreDragging and input == restoreDragInput then
+            local delta = input.Position - restoreDragStart
+
+            restoreButton.Position = UDim2.new(
+                restoreStartPosition.X.Scale,
+                restoreStartPosition.X.Offset + delta.X,
+                restoreStartPosition.Y.Scale,
+                restoreStartPosition.Y.Offset + delta.Y
+            )
+        end
+    end)
+
+    --// Close confirmation
+    local confirmation = make("Frame", {
+        Name = "CloseConfirmation",
+        BackgroundColor3 = theme.Background,
+        BorderSizePixel = 0,
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(280, 142),
+        Visible = false,
+        ZIndex = 200,
+    }, screenGui)
+
+    corner(confirmation, 11)
+    stroke(confirmation, theme.Border, 0.1)
+
+    local confirmTitle = textLabel(
+        confirmation,
+        "Are you sure?",
+        15,
+        theme.Text,
+        Enum.Font.GothamBold
+    )
+
+    confirmTitle.Position = UDim2.fromOffset(16, 13)
+    confirmTitle.Size = UDim2.new(1, -32, 0, 24)
+    confirmTitle.ZIndex = 201
+
+    local confirmDescription = textLabel(
+        confirmation,
+        "Do you want to close Nameless UI?",
+        11,
+        theme.Muted
+    )
+
+    confirmDescription.Position = UDim2.fromOffset(16, 42)
+    confirmDescription.Size = UDim2.new(1, -32, 0, 22)
+    confirmDescription.ZIndex = 201
+
+    local cancelButton = make("TextButton", {
+        Name = "Cancel",
+        Text = "Cancel",
+        TextSize = 12,
+        Font = Enum.Font.GothamMedium,
+        TextColor3 = theme.Text,
+        BackgroundColor3 = theme.SurfaceHover,
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(16, 91),
+        Size = UDim2.new(0.5, -22, 0, 34),
+        AutoButtonColor = false,
+        ZIndex = 201,
+    }, confirmation)
+
+    corner(cancelButton, 7)
+
+    local confirmButton = make("TextButton", {
+        Name = "Confirm",
+        Text = "Confirm",
+        TextSize = 12,
+        Font = Enum.Font.GothamBold,
+        TextColor3 = Color3.new(1, 1, 1),
+        BackgroundColor3 = theme.Danger,
+        BorderSizePixel = 0,
+        Position = UDim2.new(0.5, 6, 0, 91),
+        Size = UDim2.new(0.5, -22, 0, 34),
+        AutoButtonColor = false,
+        ZIndex = 201,
+    }, confirmation)
+
+    corner(confirmButton, 7)
+
+    close.MouseButton1Click:Connect(function()
+        if destroyed then
+            return
+        end
+
+        confirmation.Visible = true
+    end)
+
+    cancelButton.MouseButton1Click:Connect(function()
+        confirmation.Visible = false
+    end)
+
+    close.MouseEnter:Connect(function()
+        tween(close, 0.12, {
+            BackgroundColor3 = theme.Danger
+        })
+    end)
+
+    close.MouseLeave:Connect(function()
+        tween(close, 0.12, {
+            BackgroundColor3 = theme.SurfaceHover
+        })
     end)
 
     --// Sidebar
@@ -379,10 +619,12 @@ function Nameless:CreateWindow(options)
     end
 
     local viewportConnection
+    local cameraConnection
 
     local function bindCamera(newCamera)
         if viewportConnection then
             viewportConnection:Disconnect()
+            viewportConnection = nil
         end
 
         camera = newCamera
@@ -402,21 +644,43 @@ function Nameless:CreateWindow(options)
         end
     end
 
-    local cameraConnection = workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+    cameraConnection = workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
         bindCamera(workspace.CurrentCamera)
     end)
 
     bindCamera(camera)
 
-    local window = {
-        ScreenGui = screenGui,
-        Frame = root,
-        Theme = theme,
-        Tabs = {},
-        ActiveTab = nil,
-        _content = content,
-        _tabList = tabList,
-    }
+    --// Destroy
+    function window:Destroy()
+        if destroyed then
+            return
+        end
+
+        destroyed = true
+
+        if dragConnection then
+            dragConnection:Disconnect()
+        end
+
+        if restoreDragConnection then
+            restoreDragConnection:Disconnect()
+        end
+
+        if viewportConnection then
+            viewportConnection:Disconnect()
+        end
+
+        if cameraConnection then
+            cameraConnection:Disconnect()
+        end
+
+        screenGui:Destroy()
+    end
+
+    confirmButton.MouseButton1Click:Connect(function()
+        confirmation.Visible = false
+        window:Destroy()
+    end)
 
     --// Notifications
     function window:Notify(config)
@@ -431,6 +695,7 @@ function Nameless:CreateWindow(options)
                 AnchorPoint = Vector2.new(1, 1),
                 Position = UDim2.new(1, -18, 1, -18),
                 Size = UDim2.fromOffset(280, 220),
+                ZIndex = 50,
             }, screenGui)
 
             make("UIListLayout", {
@@ -446,6 +711,7 @@ function Nameless:CreateWindow(options)
             BorderSizePixel = 0,
             Size = UDim2.new(1, 0, 0, 70),
             BackgroundTransparency = 1,
+            ZIndex = 51,
         }, holder)
 
         corner(card, 9)
@@ -461,6 +727,7 @@ function Nameless:CreateWindow(options)
 
         heading.Position = UDim2.fromOffset(13, 8)
         heading.Size = UDim2.new(1, -24, 0, 20)
+        heading.ZIndex = 52
 
         local body = textLabel(
             card,
@@ -472,14 +739,23 @@ function Nameless:CreateWindow(options)
         body.Position = UDim2.fromOffset(13, 31)
         body.Size = UDim2.new(1, -24, 0, 28)
         body.TextWrapped = true
+        body.ZIndex = 52
 
-        tween(card, 0.2, {BackgroundTransparency = 0})
+        tween(card, 0.2, {
+            BackgroundTransparency = 0
+        })
 
         task.delay(config.Duration or 3, function()
             if card.Parent then
-                tween(card, 0.18, {BackgroundTransparency = 1})
+                tween(card, 0.18, {
+                    BackgroundTransparency = 1
+                })
+
                 task.wait(0.2)
-                card:Destroy()
+
+                if card.Parent then
+                    card:Destroy()
+                end
             end
         end)
     end
@@ -996,6 +1272,7 @@ function Nameless:CreateWindow(options)
 
                 label.Position = UDim2.fromOffset(10, 2)
                 label.Size = UDim2.new(1, -20, 0, 15)
+                label.ZIndex = 4
 
                 local choice = textLabel(
                     button,
@@ -1006,6 +1283,7 @@ function Nameless:CreateWindow(options)
 
                 choice.Position = UDim2.fromOffset(10, 17)
                 choice.Size = UDim2.new(1, -28, 0, 17)
+                choice.ZIndex = 4
 
                 local arrowAsset = Nameless:GetIcon("chevron-down")
                 local arrow
@@ -1023,24 +1301,63 @@ function Nameless:CreateWindow(options)
                     arrow = textLabel(button, "⌄", 15, theme.Muted)
                     arrow.Position = UDim2.new(1, -25, 0, 8)
                     arrow.Size = UDim2.fromOffset(18, 22)
+                    arrow.ZIndex = 4
                 end
 
+                -- IMPORTANT:
+                -- This popup is parented to ScreenGui, not the section/page.
+                -- That prevents scrolling frames and the main window from clipping it.
                 local optionHolder = make("Frame", {
+                    Name = "DropdownOptions",
                     BackgroundColor3 = theme.Surface,
                     BorderSizePixel = 0,
-                    Position = UDim2.new(0, 0, 1, 5),
-                    Size = UDim2.new(1, 0, 0, 0),
+                    Position = UDim2.fromOffset(0, 0),
+                    Size = UDim2.fromOffset(100, 0),
                     ClipsDescendants = true,
                     Visible = false,
-                    ZIndex = 8,
-                }, row)
+                    ZIndex = 150,
+                }, screenGui)
 
                 corner(optionHolder, 7)
                 stroke(optionHolder, theme.Border, 0.1)
 
-                make("UIListLayout", {
-                    Padding = UDim.new(0, 2)
+                local optionLayout = make("UIListLayout", {
+                    Padding = UDim.new(0, 2),
+                    SortOrder = Enum.SortOrder.LayoutOrder,
                 }, optionHolder)
+
+                local function positionPopup()
+                    if not optionHolder.Parent or not button.Parent then
+                        return
+                    end
+
+                    local absolutePosition = button.AbsolutePosition
+                    local absoluteSize = button.AbsoluteSize
+
+                    local popupHeight = math.min(#options, 5) * 29 + 4
+                    local screenSize = screenGui.AbsoluteSize
+
+                    local y = absolutePosition.Y + absoluteSize.Y + 5
+
+                    -- If there isn't enough room below, open above.
+                    if y + popupHeight > screenSize.Y - 8 then
+                        y = absolutePosition.Y - popupHeight - 5
+                    end
+
+                    y = math.clamp(y, 4, math.max(4, screenSize.Y - popupHeight - 4))
+
+                    local x = math.clamp(
+                        absolutePosition.X,
+                        4,
+                        math.max(4, screenSize.X - absoluteSize.X - 4)
+                    )
+
+                    optionHolder.Position = UDim2.fromOffset(x, y)
+                    optionHolder.Size = UDim2.fromOffset(
+                        absoluteSize.X,
+                        expanded and popupHeight or 0
+                    )
+                end
 
                 local function set(value, fire)
                     selected = value
@@ -1054,8 +1371,10 @@ function Nameless:CreateWindow(options)
                 local function closeDropdown()
                     expanded = false
                     optionHolder.Visible = false
-                    optionHolder.Size = UDim2.new(1, 0, 0, 0)
-                    row.Size = UDim2.new(1, 0, 0, 38)
+                    optionHolder.Size = UDim2.fromOffset(
+                        button.AbsoluteSize.X,
+                        0
+                    )
                 end
 
                 local function addOption(index, option)
@@ -1068,7 +1387,7 @@ function Nameless:CreateWindow(options)
                         BorderSizePixel = 0,
                         Size = UDim2.new(1, 0, 0, 27),
                         LayoutOrder = index,
-                        ZIndex = 9,
+                        ZIndex = 151,
                     }, optionHolder)
 
                     optionButton.MouseButton1Click:Connect(function()
@@ -1085,27 +1404,65 @@ function Nameless:CreateWindow(options)
                     end)
                 end
 
-                for index, option in ipairs(options) do
-                    addOption(index, option)
+                local function refreshOptions()
+                    for _, child in ipairs(optionHolder:GetChildren()) do
+                        if child:IsA("TextButton") then
+                            child:Destroy()
+                        end
+                    end
+
+                    for index, option in ipairs(options) do
+                        addOption(index, option)
+                    end
+
+                    if expanded then
+                        positionPopup()
+                    end
                 end
+
+                refreshOptions()
 
                 button.MouseButton1Click:Connect(function()
                     expanded = not expanded
 
-                    optionHolder.Visible = expanded
-
-                    local height = math.min(#options, 5) * 29 + 4
-
-                    optionHolder.Size = UDim2.new(
-                        1, 0, 0,
-                        expanded and height or 0
-                    )
-
-                    row.Size = UDim2.new(
-                        1, 0, 0,
-                        expanded and (43 + height) or 38
-                    )
+                    if expanded then
+                        optionHolder.Visible = true
+                        positionPopup()
+                    else
+                        closeDropdown()
+                    end
                 end)
+
+                -- Keep popup aligned as the page scrolls or the UI moves.
+                local positionConnection = button:GetPropertyChangedSignal("AbsolutePosition"):Connect(function()
+                    if expanded then
+                        positionPopup()
+                    end
+                end)
+
+                local sizeConnection = button:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+                    if expanded then
+                        positionPopup()
+                    end
+                end)
+
+                local function cleanupDropdown()
+                    closeDropdown()
+
+                    if positionConnection then
+                        positionConnection:Disconnect()
+                    end
+
+                    if sizeConnection then
+                        sizeConnection:Disconnect()
+                    end
+
+                    if optionHolder then
+                        optionHolder:Destroy()
+                    end
+                end
+
+                button.Destroying:Connect(cleanupDropdown)
 
                 return {
                     Get = function()
@@ -1118,22 +1475,10 @@ function Nameless:CreateWindow(options)
 
                     Refresh = function(_, newOptions)
                         options = newOptions or {}
-
-                        for _, child in ipairs(optionHolder:GetChildren()) do
-                            if child:IsA("TextButton") then
-                                child:Destroy()
-                            end
-                        end
-
-                        for index, option in ipairs(options) do
-                            addOption(index, option)
-                        end
-
-                        if expanded then
-                            local height = math.min(#options, 5) * 29 + 4
-                            optionHolder.Size = UDim2.new(1, 0, 0, height)
-                        end
+                        refreshOptions()
                     end,
+
+                    Destroy = cleanupDropdown,
                 }
             end
 
@@ -1278,23 +1623,6 @@ function Nameless:CreateWindow(options)
         end
 
         return tab
-    end
-
-    --// Destroy
-    function window:Destroy()
-        if dragConnection then
-            dragConnection:Disconnect()
-        end
-
-        if viewportConnection then
-            viewportConnection:Disconnect()
-        end
-
-        if cameraConnection then
-            cameraConnection:Disconnect()
-        end
-
-        screenGui:Destroy()
     end
 
     return window
