@@ -1,5 +1,5 @@
 --[[
-    Nameless UI v1.0.0
+    Nameless UI v1.2.0
     Lightweight Roblox Luau UI Library
 
     Features:
@@ -19,6 +19,8 @@
     - Settings screen (show player name, theme color)
     - Saved data via writefile (NamelessUILib/Global/Data.json)
     - CoreGui in executors, PlayerGui in normal games / Studio
+    - Viewport frames (spinning 3D model previews)
+    - Smooth animations everywhere
 
     Executor loader:
     local Nameless = loadstring(game:HttpGet(
@@ -28,12 +30,13 @@
 
 local Nameless = {}
 Nameless.__index = Nameless
-Nameless.Version = "1.1.0"
+Nameless.Version = "1.2.0"
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local HttpService = game:GetService("HttpService")
+local RunService = game:GetService("RunService")
 
 --// Environment detection
 local IS_EXECUTOR = typeof(identifyexecutor) == "function"
@@ -203,19 +206,75 @@ local function stroke(parent, color, transparency)
     }, parent)
 end
 
-local function tween(object, duration, properties)
+local function tween(object, duration, properties, style, direction, delay)
     local animation = TweenService:Create(
         object,
         TweenInfo.new(
             duration or 0.16,
-            Enum.EasingStyle.Quart,
-            Enum.EasingDirection.Out
+            style or Enum.EasingStyle.Quart,
+            direction or Enum.EasingDirection.Out,
+            0,
+            false,
+            delay or 0
         ),
         properties
     )
 
     animation:Play()
     return animation
+end
+
+-- Squishy press effect (button should be center anchored)
+local function pressable(button, strength)
+    local scale = Instance.new("UIScale")
+    scale.Parent = button
+
+    local pressed = 1 - (strength or 0.04)
+
+    local function release()
+        tween(scale, 0.4, { Scale = 1 }, Enum.EasingStyle.Back)
+    end
+
+    button.MouseButton1Down:Connect(function()
+        tween(scale, 0.1, { Scale = pressed }, Enum.EasingStyle.Quad)
+    end)
+
+    button.MouseButton1Up:Connect(release)
+    button.MouseLeave:Connect(release)
+
+    return scale
+end
+
+-- Click ripple (button needs ClipsDescendants = true)
+local function ripple(button, x, y)
+    pcall(function()
+        local origin = Vector2.new(x, y) - button.AbsolutePosition
+        local size = math.max(button.AbsoluteSize.X, button.AbsoluteSize.Y) * 2.2
+
+        local circle = Instance.new("Frame")
+        circle.BackgroundColor3 = Color3.new(1, 1, 1)
+        circle.BackgroundTransparency = 0.82
+        circle.BorderSizePixel = 0
+        circle.AnchorPoint = Vector2.new(0.5, 0.5)
+        circle.Position = UDim2.fromOffset(origin.X, origin.Y)
+        circle.Size = UDim2.fromOffset(0, 0)
+        circle.ZIndex = button.ZIndex + 5
+
+        local circleCorner = Instance.new("UICorner")
+        circleCorner.CornerRadius = UDim.new(1, 0)
+        circleCorner.Parent = circle
+
+        circle.Parent = button
+
+        tween(circle, 0.6, {
+            Size = UDim2.fromOffset(size, size),
+            BackgroundTransparency = 1,
+        }, Enum.EasingStyle.Quint)
+
+        task.delay(0.65, function()
+            circle:Destroy()
+        end)
+    end)
 end
 
 local function textLabel(parent, text, size, color, font)
@@ -339,7 +398,7 @@ function Nameless:CreateWindow(options)
 
     local function bindAccent(instance, property)
         onAccent(function()
-            instance[property] = theme.Accent
+            tween(instance, 0.45, { [property] = theme.Accent }, Enum.EasingStyle.Quad)
         end)
     end
 
@@ -358,8 +417,9 @@ function Nameless:CreateWindow(options)
         )
     end
 
-    local root = make("Frame", {
+    local root = make("CanvasGroup", {
         Name = "Window",
+        GroupTransparency = 1,
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5),
         Size = getWindowSize(),
@@ -370,6 +430,12 @@ function Nameless:CreateWindow(options)
 
     corner(root, 12)
     stroke(root, theme.Border, 0.15)
+
+    -- Intro animation: scale up with a little overshoot while fading in
+    local rootScale = make("UIScale", { Scale = 0.86 }, root)
+
+    tween(root, 0.5, { GroupTransparency = 0 }, Enum.EasingStyle.Quint)
+    tween(rootScale, 0.7, { Scale = 1 }, Enum.EasingStyle.Back)
 
     local function getSidebarWidth()
         return root.AbsoluteSize.X < 460 and 112 or 164
@@ -502,25 +568,62 @@ function Nameless:CreateWindow(options)
         SettingsTab = nil,
     }
 
-    --// Minimize and restore
+    --// Minimize and restore (animated)
+    local restoreScale = make("UIScale", { Scale = 0.6 }, restoreButton)
+    local windowToken = 0
+
     local function restoreWindow()
         if destroyed then return end
 
+        windowToken = windowToken + 1
+        local token = windowToken
+
         minimized = false
-        restoreButton.Visible = false
         root.Visible = true
+
+        tween(root, 0.4, { GroupTransparency = 0 }, Enum.EasingStyle.Quint)
+        tween(rootScale, 0.55, { Scale = 1 }, Enum.EasingStyle.Back)
+        tween(restoreScale, 0.2, { Scale = 0.6 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+
+        task.delay(0.2, function()
+            if token == windowToken then
+                restoreButton.Visible = false
+            end
+        end)
     end
 
     local function minimizeWindow()
         if destroyed or minimized then return end
 
+        windowToken = windowToken + 1
+        local token = windowToken
+
         minimized = true
-        root.Visible = false
+
+        tween(root, 0.3, { GroupTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+        tween(rootScale, 0.3, { Scale = 0.88 }, Enum.EasingStyle.Quart, Enum.EasingDirection.In)
+
+        restoreScale.Scale = 0.6
         restoreButton.Visible = true
+        tween(restoreScale, 0.55, { Scale = 1 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out, 0.12)
+
+        task.delay(0.32, function()
+            if token == windowToken then
+                root.Visible = false
+            end
+        end)
     end
 
     minimize.MouseButton1Click:Connect(minimizeWindow)
     restoreButton.MouseButton1Click:Connect(restoreWindow)
+
+    minimize.MouseEnter:Connect(function()
+        tween(minimize, 0.2, { BackgroundColor3 = theme.Border })
+    end)
+
+    minimize.MouseLeave:Connect(function()
+        tween(minimize, 0.2, { BackgroundColor3 = theme.SurfaceHover })
+    end)
 
     --// Main window dragging
     local dragging = false
@@ -555,12 +658,14 @@ function Nameless:CreateWindow(options)
         if dragging and input == dragInput then
             local delta = input.Position - dragStart
 
-            root.Position = UDim2.new(
-                startPosition.X.Scale,
-                startPosition.X.Offset + delta.X,
-                startPosition.Y.Scale,
-                startPosition.Y.Offset + delta.Y
-            )
+            tween(root, 0.1, {
+                Position = UDim2.new(
+                    startPosition.X.Scale,
+                    startPosition.X.Offset + delta.X,
+                    startPosition.Y.Scale,
+                    startPosition.Y.Offset + delta.Y
+                )
+            }, Enum.EasingStyle.Quad)
         end
     end)
 
@@ -619,8 +724,21 @@ function Nameless:CreateWindow(options)
     end)
 
     --// Close confirmation
-    local confirmation = make("Frame", {
+    local backdrop = make("TextButton", {
+        Name = "Backdrop",
+        Text = "",
+        AutoButtonColor = false,
+        BackgroundColor3 = Color3.new(0, 0, 0),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Size = UDim2.fromScale(1, 1),
+        Visible = false,
+        ZIndex = 199,
+    }, screenGui)
+
+    local confirmation = make("CanvasGroup", {
         Name = "CloseConfirmation",
+        GroupTransparency = 1,
         BackgroundColor3 = theme.Background,
         BorderSizePixel = 0,
         AnchorPoint = Vector2.new(0.5, 0.5),
@@ -688,14 +806,60 @@ function Nameless:CreateWindow(options)
 
     corner(confirmButton, 7)
 
+    local confirmScale = make("UIScale", { Scale = 0.85 }, confirmation)
+    local confirmToken = 0
+
+    local function openConfirm()
+        confirmToken = confirmToken + 1
+
+        backdrop.Visible = true
+        confirmation.Visible = true
+        confirmScale.Scale = 0.85
+
+        tween(backdrop, 0.3, { BackgroundTransparency = 0.5 }, Enum.EasingStyle.Quad)
+        tween(confirmation, 0.3, { GroupTransparency = 0 }, Enum.EasingStyle.Quint)
+        tween(confirmScale, 0.5, { Scale = 1 }, Enum.EasingStyle.Back)
+    end
+
+    local function closeConfirm()
+        confirmToken = confirmToken + 1
+        local token = confirmToken
+
+        tween(backdrop, 0.2, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad)
+        tween(confirmation, 0.2, { GroupTransparency = 1 }, Enum.EasingStyle.Quad)
+        tween(confirmScale, 0.2, { Scale = 0.92 }, Enum.EasingStyle.Quad)
+
+        task.delay(0.22, function()
+            if token == confirmToken then
+                backdrop.Visible = false
+                confirmation.Visible = false
+            end
+        end)
+    end
+
     close.MouseButton1Click:Connect(function()
         if not destroyed then
-            confirmation.Visible = true
+            openConfirm()
         end
     end)
 
-    cancelButton.MouseButton1Click:Connect(function()
-        confirmation.Visible = false
+    cancelButton.MouseButton1Click:Connect(closeConfirm)
+    backdrop.MouseButton1Click:Connect(closeConfirm)
+
+    cancelButton.MouseEnter:Connect(function()
+        tween(cancelButton, 0.15, { BackgroundColor3 = theme.Border })
+    end)
+
+    cancelButton.MouseLeave:Connect(function()
+        tween(cancelButton, 0.15, { BackgroundColor3 = theme.SurfaceHover })
+    end)
+
+    confirmButton.MouseEnter:Connect(function()
+        tween(confirmButton, 0.15, { BackgroundColor3 = theme.Danger:Lerp(Color3.new(1, 1, 1), 0.15) })
+    end)
+
+    confirmButton.MouseLeave:Connect(function()
+        tween(confirmButton, 0.15, { BackgroundColor3 = theme.Danger })
     end)
 
     close.MouseEnter:Connect(function()
@@ -765,6 +929,7 @@ function Nameless:CreateWindow(options)
         Position = UDim2.fromOffset(9, 9),
         Size = UDim2.fromOffset(34, 34),
         Image = "",
+        ImageTransparency = 1,
     }, profile)
 
     corner(avatar, 17)
@@ -784,6 +949,7 @@ function Nameless:CreateWindow(options)
 
         if success and thumbnail and avatar.Parent then
             avatar.Image = thumbnail
+            tween(avatar, 0.7, { ImageTransparency = 0 }, Enum.EasingStyle.Quint)
         end
     end)
 
@@ -828,26 +994,61 @@ function Nameless:CreateWindow(options)
     nameLabel.Size = UDim2.new(1, -20, 0, 14)
     nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
 
-    local function refreshProfile()
+    local function refreshProfile(animate)
+        local newName = Data.ShowPlayerName and player.DisplayName or "User"
+
         welcomeLabel.Text = wasReturning and "Welcome back," or "Welcome,"
-        nameLabel.Text = Data.ShowPlayerName and player.DisplayName or "User"
+
+        if animate then
+            tween(nameLabel, 0.12, { TextTransparency = 1 }, Enum.EasingStyle.Quad)
+
+            task.delay(0.13, function()
+                nameLabel.Text = newName
+                tween(nameLabel, 0.25, { TextTransparency = 0 }, Enum.EasingStyle.Quint)
+            end)
+        else
+            nameLabel.Text = newName
+        end
     end
 
     refreshProfile()
 
+    -- Intro fade for the welcome text
+    welcomeLabel.TextTransparency = 1
+    nameLabel.TextTransparency = 1
+    tween(welcomeLabel, 0.6, { TextTransparency = 0 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, 0.35)
+    tween(nameLabel, 0.6, { TextTransparency = 0 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, 0.45)
+
     local function updateCog()
-        tween(cog, 0.14, {
+        tween(cog, 0.3, {
             BackgroundColor3 = settingsOpen and theme.Accent or theme.SurfaceHover
-        })
+        }, Enum.EasingStyle.Quad)
 
         local color = settingsOpen and Color3.new(1, 1, 1) or theme.Muted
 
         if cogIcon then
-            cogIcon.ImageColor3 = color
+            tween(cogIcon, 0.3, { ImageColor3 = color }, Enum.EasingStyle.Quad)
+
+            -- The cog spins when settings open / close
+            tween(cogIcon, 0.6, {
+                Rotation = settingsOpen and 180 or 0
+            }, Enum.EasingStyle.Back)
         else
-            cog.TextColor3 = color
+            tween(cog, 0.3, { TextColor3 = color }, Enum.EasingStyle.Quad)
         end
     end
+
+    cog.MouseEnter:Connect(function()
+        if not settingsOpen then
+            tween(cog, 0.2, { BackgroundColor3 = theme.Border })
+        end
+    end)
+
+    cog.MouseLeave:Connect(function()
+        if not settingsOpen then
+            tween(cog, 0.2, { BackgroundColor3 = theme.SurfaceHover })
+        end
+    end)
 
     local content = make("Frame", {
         Name = "Content",
@@ -913,14 +1114,21 @@ function Nameless:CreateWindow(options)
     end
 
     confirmButton.MouseButton1Click:Connect(function()
-        confirmation.Visible = false
-        window:Destroy()
+        closeConfirm()
+
+        tween(root, 0.3, { GroupTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+        tween(rootScale, 0.3, { Scale = 0.88 }, Enum.EasingStyle.Quart, Enum.EasingDirection.In)
+
+        task.delay(0.32, function()
+            window:Destroy()
+        end)
     end)
 
-    --// Notifications
+    --// Notifications (slide in, progress bar, slide out, collapse)
     function window:Notify(config)
         config = config or {}
 
+        local duration = config.Duration or 3
         local holder = screenGui:FindFirstChild("Notifications")
 
         if not holder then
@@ -941,13 +1149,20 @@ function Nameless:CreateWindow(options)
             }, holder)
         end
 
-        local card = make("Frame", {
-            BackgroundColor3 = theme.Surface,
+        local wrapper = make("Frame", {
+            BackgroundTransparency = 1,
             BorderSizePixel = 0,
             Size = UDim2.new(1, 0, 0, 70),
-            BackgroundTransparency = 1,
-            ZIndex = 51,
         }, holder)
+
+        local card = make("CanvasGroup", {
+            BackgroundColor3 = theme.Surface,
+            BorderSizePixel = 0,
+            Size = UDim2.fromScale(1, 1),
+            Position = UDim2.fromOffset(90, 0),
+            GroupTransparency = 1,
+            ZIndex = 51,
+        }, wrapper)
 
         corner(card, 9)
         stroke(card, theme.Border, 0.1)
@@ -976,23 +1191,111 @@ function Nameless:CreateWindow(options)
         body.TextWrapped = true
         body.ZIndex = 52
 
-        tween(card, 0.2, {
-            BackgroundTransparency = 0
-        })
+        local progress = make("Frame", {
+            BackgroundColor3 = theme.Accent,
+            BorderSizePixel = 0,
+            AnchorPoint = Vector2.new(0, 1),
+            Position = UDim2.fromScale(0, 1),
+            Size = UDim2.new(1, 0, 0, 2),
+            ZIndex = 52,
+        }, card)
 
-        task.delay(config.Duration or 3, function()
-            if card.Parent then
-                tween(card, 0.18, {
-                    BackgroundTransparency = 1
-                })
+        tween(card, 0.55, {
+            Position = UDim2.fromOffset(0, 0),
+            GroupTransparency = 0,
+        }, Enum.EasingStyle.Quint)
 
-                task.wait(0.2)
+        tween(progress, duration, {
+            Size = UDim2.new(0, 0, 0, 2)
+        }, Enum.EasingStyle.Linear)
 
-                if card.Parent then
-                    card:Destroy()
+        task.delay(duration, function()
+            if not card.Parent then return end
+
+            tween(card, 0.4, {
+                Position = UDim2.fromOffset(90, 0),
+                GroupTransparency = 1,
+            }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+
+            task.wait(0.35)
+
+            if wrapper.Parent then
+                tween(wrapper, 0.3, {
+                    Size = UDim2.new(1, 0, 0, 0)
+                }, Enum.EasingStyle.Quad)
+
+                task.wait(0.32)
+
+                if wrapper.Parent then
+                    wrapper:Destroy()
                 end
             end
         end)
+    end
+
+    --// Page + tab animation helpers
+    local function paintTab(target, active)
+        tween(target.Button, 0.3, {
+            BackgroundColor3 = active and theme.SurfaceHover or theme.Sidebar
+        }, Enum.EasingStyle.Quad)
+
+        tween(target.Label, 0.3, {
+            TextColor3 = active and theme.Text or theme.Muted
+        }, Enum.EasingStyle.Quad)
+
+        local iconTarget = target.IconImage or target.IconLabel
+        local iconProperty = target.IconImage and "ImageColor3" or "TextColor3"
+
+        tween(iconTarget, 0.3, {
+            [iconProperty] = active and theme.Accent or theme.Muted
+        }, Enum.EasingStyle.Quad)
+
+        -- Accent bar pops out on the active tab
+        tween(target.Bar, active and 0.5 or 0.25, {
+            Size = UDim2.fromOffset(3, active and 18 or 0)
+        }, active and Enum.EasingStyle.Back or Enum.EasingStyle.Quart)
+    end
+
+    local function hidePage(group)
+        if not group.Visible then return end
+
+        tween(group, 0.16, {
+            GroupTransparency = 1
+        }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+
+        task.delay(0.17, function()
+            if group.GroupTransparency >= 0.99 then
+                group.Visible = false
+            end
+        end)
+    end
+
+    local function playPageIn(target)
+        local group = target.Page
+
+        group.Visible = true
+        group.GroupTransparency = 1
+        group.Position = UDim2.fromOffset(0, 18)
+
+        tween(group, 0.4, {
+            GroupTransparency = 0,
+            Position = UDim2.fromOffset(0, 0),
+        }, Enum.EasingStyle.Quint)
+
+        -- Sections cascade in one after another
+        local index = 0
+
+        for _, child in ipairs(target.Scroll:GetChildren()) do
+            if child:IsA("CanvasGroup") then
+                child.GroupTransparency = 1
+
+                tween(child, 0.45, {
+                    GroupTransparency = 0
+                }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, math.min(index, 8) * 0.05)
+
+                index = index + 1
+            end
+        end
     end
 
     --// Tabs
@@ -1052,8 +1355,29 @@ function Nameless:CreateWindow(options)
         tabText.Position = UDim2.fromOffset(40, 0)
         tabText.Size = UDim2.new(1, -48, 1, 0)
 
-        local page = make("ScrollingFrame", {
+        local bar = make("Frame", {
+            Name = "Indicator",
+            BackgroundColor3 = theme.Accent,
+            BorderSizePixel = 0,
+            AnchorPoint = Vector2.new(0, 0.5),
+            Position = UDim2.new(0, 2, 0.5, 0),
+            Size = UDim2.fromOffset(3, 0),
+        }, tabButton)
+
+        corner(bar, 3)
+        bindAccent(bar, "BackgroundColor3")
+
+        local pageGroup = make("CanvasGroup", {
             Name = tabName .. "Page",
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Size = UDim2.fromScale(1, 1),
+            GroupTransparency = 1,
+            Visible = false,
+        }, content)
+
+        local page = make("ScrollingFrame", {
+            Name = "Scroll",
             BackgroundTransparency = 1,
             BorderSizePixel = 0,
             Size = UDim2.fromScale(1, 1),
@@ -1061,8 +1385,7 @@ function Nameless:CreateWindow(options)
             AutomaticCanvasSize = Enum.AutomaticSize.Y,
             ScrollBarThickness = 3,
             ScrollBarImageColor3 = theme.Accent,
-            Visible = false,
-        }, content)
+        }, pageGroup)
 
         bindAccent(page, "ScrollBarImageColor3")
 
@@ -1076,7 +1399,9 @@ function Nameless:CreateWindow(options)
         local tab = {
             Name = tabName,
             Button = tabButton,
-            Page = page,
+            Page = pageGroup,
+            Scroll = page,
+            Bar = bar,
             Sections = {},
             Label = tabText,
             IconLabel = icon,
@@ -1084,54 +1409,38 @@ function Nameless:CreateWindow(options)
         }
 
         function tab:Select()
+            if window.ActiveTab == tab and not settingsOpen then
+                return
+            end
+
             -- Leave the settings screen if it's open
             if settingsOpen then
                 settingsOpen = false
 
                 if settingsTab then
-                    settingsTab.Page.Visible = false
+                    hidePage(settingsTab.Page)
                 end
 
                 updateCog()
             end
 
             for _, other in ipairs(window.Tabs) do
-                other.Page.Visible = false
-
-                tween(other.Button, 0.14, {
-                    BackgroundColor3 = theme.Sidebar
-                })
-
-                other.Label.TextColor3 = theme.Muted
-
-                if other.IconImage then
-                    other.IconImage.ImageColor3 = theme.Muted
-                else
-                    other.IconLabel.TextColor3 = theme.Muted
+                if other ~= tab then
+                    hidePage(other.Page)
+                    paintTab(other, false)
                 end
             end
 
-            page.Visible = true
-
-            tween(tabButton, 0.14, {
-                BackgroundColor3 = theme.SurfaceHover
-            })
-
-            tabText.TextColor3 = theme.Text
-
-            if tab.IconImage then
-                tab.IconImage.ImageColor3 = theme.Accent
-            else
-                icon.TextColor3 = theme.Accent
-            end
-
+            paintTab(tab, true)
             window.ActiveTab = tab
+            playPageIn(tab)
         end
 
         --// Sections
         function tab:CreateSection(sectionName)
-            local sectionFrame = make("Frame", {
+            local sectionFrame = make("CanvasGroup", {
                 Name = sectionName or "Section",
+                GroupTransparency = 1,
                 BackgroundColor3 = theme.Surface,
                 BorderSizePixel = 0,
                 Size = UDim2.new(1, 0, 0, 50),
@@ -1140,6 +1449,10 @@ function Nameless:CreateWindow(options)
 
             corner(sectionFrame, 9)
             stroke(sectionFrame, theme.Border, 0.25)
+
+            tween(sectionFrame, 0.5, {
+                GroupTransparency = 0
+            }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, math.min(#tab.Sections, 8) * 0.05)
 
             local sectionTitle = textLabel(
                 sectionFrame,
@@ -1227,6 +1540,16 @@ function Nameless:CreateWindow(options)
 
                 corner(button, 7)
                 stroke(button, theme.Border, 0.45)
+
+                button.AnchorPoint = Vector2.new(0.5, 0.5)
+                button.Position = UDim2.fromScale(0.5, 0.5)
+                button.ClipsDescendants = true
+
+                pressable(button, 0.03)
+
+                button.MouseButton1Down:Connect(function(x, y)
+                    ripple(button, x, y)
+                end)
 
                 button.MouseEnter:Connect(function()
                     tween(button, 0.12, {
@@ -1327,6 +1650,11 @@ function Nameless:CreateWindow(options)
                 corner(button, config.Radius or 8)
                 stroke(button, theme.Border, 0.45)
 
+                button.AnchorPoint = Vector2.new(0.5, 0.5)
+                button.Position = UDim2.fromScale(0.5, 0.5)
+
+                pressable(button, 0.04)
+
                 if config.Caption or config.Name then
                     local caption = make("TextLabel", {
                         BackgroundColor3 = Color3.new(0, 0, 0),
@@ -1395,30 +1723,42 @@ function Nameless:CreateWindow(options)
                 local knob = make("Frame", {
                     BackgroundColor3 = Color3.new(1, 1, 1),
                     BorderSizePixel = 0,
+                    AnchorPoint = Vector2.new(0, 0.5),
                     Size = UDim2.fromOffset(17, 17),
                     Position = value
-                        and UDim2.new(1, -20, 0.5, -8)
-                        or UDim2.fromOffset(3, 3),
+                        and UDim2.new(1, -20, 0.5, 0)
+                        or UDim2.new(0, 3, 0.5, 0),
                 }, track)
 
                 corner(knob, 20)
 
                 onAccent(function()
-                    track.BackgroundColor3 = value and theme.Accent or theme.Border
+                    tween(track, 0.45, {
+                        BackgroundColor3 = value and theme.Accent or theme.Border
+                    }, Enum.EasingStyle.Quad)
                 end)
 
                 local function set(nextValue, fire)
                     value = nextValue == true
 
-                    tween(track, 0.14, {
+                    tween(track, 0.3, {
                         BackgroundColor3 = value and theme.Accent or theme.Border
-                    })
+                    }, Enum.EasingStyle.Quad)
 
-                    tween(knob, 0.14, {
+                    -- Knob stretches while it slides, then snaps back with a bounce
+                    tween(knob, 0.1, {
+                        Size = UDim2.fromOffset(22, 17)
+                    }, Enum.EasingStyle.Quad)
+
+                    tween(knob, 0.4, {
                         Position = value
-                            and UDim2.new(1, -20, 0.5, -8)
-                            or UDim2.fromOffset(3, 3)
-                    })
+                            and UDim2.new(1, -20, 0.5, 0)
+                            or UDim2.new(0, 3, 0.5, 0)
+                    }, Enum.EasingStyle.Back)
+
+                    tween(knob, 0.35, {
+                        Size = UDim2.fromOffset(17, 17)
+                    }, Enum.EasingStyle.Back, Enum.EasingDirection.Out, 0.1)
 
                     if fire ~= false then
                         safeCallback(config.Callback, value)
@@ -1504,8 +1844,13 @@ function Nameless:CreateWindow(options)
 
                     local alpha = (value - minimum) / (maximum - minimum)
 
-                    fill.Size = UDim2.new(alpha, 0, 1, 0)
-                    knob.Position = UDim2.new(alpha, 0, 0.5, 0)
+                    tween(fill, 0.14, {
+                        Size = UDim2.new(alpha, 0, 1, 0)
+                    }, Enum.EasingStyle.Quad)
+
+                    tween(knob, 0.14, {
+                        Position = UDim2.new(alpha, 0, 0.5, 0)
+                    }, Enum.EasingStyle.Quad)
                     valueText.Text = tostring(math.floor(value * 100 + 0.5) / 100)
 
                     if fire ~= false then
@@ -1534,6 +1879,11 @@ function Nameless:CreateWindow(options)
                     if input.UserInputType == Enum.UserInputType.MouseButton1
                         or input.UserInputType == Enum.UserInputType.Touch then
                         draggingSlider = true
+
+                        tween(knob, 0.25, {
+                            Size = UDim2.fromOffset(18, 18)
+                        }, Enum.EasingStyle.Back)
+
                         update(input)
                     end
                 end)
@@ -1550,6 +1900,12 @@ function Nameless:CreateWindow(options)
                 local endedConnection = UserInputService.InputEnded:Connect(function(input)
                     if input.UserInputType == Enum.UserInputType.MouseButton1
                         or input.UserInputType == Enum.UserInputType.Touch then
+                        if draggingSlider then
+                            tween(knob, 0.3, {
+                                Size = UDim2.fromOffset(13, 13)
+                            }, Enum.EasingStyle.Back)
+                        end
+
                         draggingSlider = false
                     end
                 end)
@@ -1562,6 +1918,249 @@ function Nameless:CreateWindow(options)
                         changedConnection:Disconnect()
                         endedConnection:Disconnect()
                     end,
+                }
+            end
+
+            --// Viewport (spinning, draggable 3D preview)
+            function section:CreateViewport(config)
+                config = config or {}
+
+                local row = makeRow(config.Height or 150)
+
+                local viewport = make("ViewportFrame", {
+                    Name = config.Name or "Viewport",
+                    BackgroundColor3 = config.BackgroundColor or theme.SurfaceHover,
+                    BackgroundTransparency = config.BackgroundTransparency or 0,
+                    BorderSizePixel = 0,
+                    Size = UDim2.fromScale(1, 1),
+                    Ambient = config.Ambient or Color3.fromRGB(165, 165, 180),
+                    LightColor = config.LightColor or Color3.new(1, 1, 1),
+                    LightDirection = config.LightDirection or Vector3.new(-1, -1, -0.5),
+                }, row)
+
+                corner(viewport, config.Radius or 8)
+                stroke(viewport, theme.Border, 0.45)
+
+                local camera = make("Camera", {
+                    FieldOfView = config.FieldOfView or 45,
+                }, viewport)
+
+                viewport.CurrentCamera = camera
+
+                local autoRotate = config.AutoRotate ~= false
+                local rotateSpeed = config.RotationSpeed or 0.7
+                local draggable = config.Draggable ~= false
+                local zoomable = config.Zoomable ~= false
+                local zoomFactor = config.Zoom or 1
+
+                local current
+                local center = Vector3.new(0, 0, 0)
+                local baseDistance = 8
+                local distance = 8
+                local targetDistance = 8
+                local yaw = 0
+                local yawVelocity = 0
+                local pitch = -math.rad(config.Pitch or 14)
+                local dragging = false
+                local hovering = false
+                local lastTick = os.clock()
+                local connections = {}
+                local cleaned = false
+
+                local function cleanup()
+                    if cleaned then return end
+                    cleaned = true
+
+                    for _, connection in ipairs(connections) do
+                        connection:Disconnect()
+                    end
+
+                    if current then
+                        current:Destroy()
+                        current = nil
+                    end
+                end
+
+                local function setModel(source)
+                    if current then
+                        current:Destroy()
+                        current = nil
+                    end
+
+                    if typeof(source) ~= "Instance" then return end
+
+                    local wasArchivable = source.Archivable
+                    source.Archivable = true
+
+                    local success, clone = pcall(function()
+                        return source:Clone()
+                    end)
+
+                    source.Archivable = wasArchivable
+
+                    if not success or not clone then
+                        warn("[Nameless UI] Viewport could not clone the model")
+                        return
+                    end
+
+                    -- Scripts do nothing in a viewport, drop them
+                    for _, descendant in ipairs(clone:GetDescendants()) do
+                        if descendant:IsA("LuaSourceContainer") then
+                            descendant:Destroy()
+                        end
+                    end
+
+                    if not clone:IsA("Model") and not clone:IsA("BasePart") then
+                        local wrapper = Instance.new("Model")
+                        clone.Parent = wrapper
+                        clone = wrapper
+                    end
+
+                    local boundsCFrame, boundsSize
+
+                    if clone:IsA("Model") then
+                        boundsCFrame, boundsSize = clone:GetBoundingBox()
+                    else
+                        boundsCFrame, boundsSize = clone.CFrame, clone.Size
+                    end
+
+                    clone.Parent = viewport
+                    current = clone
+
+                    center = boundsCFrame.Position
+
+                    local radius = math.max(boundsSize.Magnitude / 2, 0.5)
+                    local halfFov = math.rad(camera.FieldOfView / 2)
+
+                    baseDistance = (radius / math.sin(halfFov)) * 1.05 * zoomFactor
+                    targetDistance = baseDistance
+
+                    -- Camera glides in from far away
+                    distance = baseDistance * 1.7
+
+                    yaw = clone:FindFirstChildOfClass("Humanoid") and math.pi or 0
+                    yawVelocity = 0
+                end
+
+                local function setCharacter()
+                    task.spawn(function()
+                        local character = player.Character or player.CharacterAdded:Wait()
+                        setModel(character)
+                    end)
+                end
+
+                if config.UseCharacter then
+                    setCharacter()
+                elseif config.Model then
+                    setModel(config.Model)
+                end
+
+                table.insert(connections, viewport.InputBegan:Connect(function(input)
+                    if draggable and (
+                        input.UserInputType == Enum.UserInputType.MouseButton1
+                        or input.UserInputType == Enum.UserInputType.Touch
+                    ) then
+                        dragging = true
+                        yawVelocity = 0
+                        lastTick = os.clock()
+                    end
+                end))
+
+                table.insert(connections, viewport.MouseEnter:Connect(function()
+                    hovering = true
+                end))
+
+                table.insert(connections, viewport.MouseLeave:Connect(function()
+                    hovering = false
+                end))
+
+                table.insert(connections, UserInputService.InputChanged:Connect(function(input)
+                    if dragging and (
+                        input.UserInputType == Enum.UserInputType.MouseMovement
+                        or input.UserInputType == Enum.UserInputType.Touch
+                    ) then
+                        local now = os.clock()
+                        local elapsed = math.max(now - lastTick, 1 / 120)
+                        lastTick = now
+
+                        local deltaX = input.Delta.X * 0.012
+
+                        yaw = yaw + deltaX
+                        yawVelocity = math.clamp(deltaX / elapsed, -8, 8)
+                        pitch = math.clamp(pitch - input.Delta.Y * 0.008, -1.2, 1.2)
+                    elseif hovering and zoomable
+                        and input.UserInputType == Enum.UserInputType.MouseWheel then
+                        targetDistance = math.clamp(
+                            targetDistance * (1 - input.Position.Z * 0.1),
+                            baseDistance * 0.4,
+                            baseDistance * 2.5
+                        )
+                    end
+                end))
+
+                table.insert(connections, UserInputService.InputEnded:Connect(function(input)
+                    if input.UserInputType == Enum.UserInputType.MouseButton1
+                        or input.UserInputType == Enum.UserInputType.Touch then
+                        dragging = false
+                    end
+                end))
+
+                table.insert(connections, RunService.RenderStepped:Connect(function(dt)
+                    if not viewport:IsDescendantOf(game) then
+                        cleanup()
+                        return
+                    end
+
+                    if not (pageGroup.Visible and root.Visible) then
+                        return
+                    end
+
+                    if not dragging then
+                        -- Momentum from a throw eases into the idle spin
+                        local target = autoRotate and rotateSpeed or 0
+                        yawVelocity = yawVelocity + (target - yawVelocity) * math.min(1, dt * 2.5)
+                        yaw = yaw + yawVelocity * dt
+                    end
+
+                    distance = distance + (targetDistance - distance) * math.min(1, dt * 6)
+
+                    camera.CFrame = CFrame.new(center)
+                        * CFrame.Angles(0, yaw, 0)
+                        * CFrame.Angles(pitch, 0, 0)
+                        * CFrame.new(0, 0, distance)
+                end))
+
+                table.insert(connections, viewport.Destroying:Connect(cleanup))
+
+                return {
+                    Instance = viewport,
+                    Camera = camera,
+
+                    SetModel = function(_, model)
+                        setModel(model)
+                    end,
+
+                    SetCharacter = function()
+                        setCharacter()
+                    end,
+
+                    SetAutoRotate = function(_, value)
+                        autoRotate = value == true
+                    end,
+
+                    SetRotationSpeed = function(_, value)
+                        rotateSpeed = tonumber(value) or rotateSpeed
+                    end,
+
+                    SetZoom = function(_, value)
+                        targetDistance = math.clamp(
+                            baseDistance * (tonumber(value) or 1),
+                            baseDistance * 0.4,
+                            baseDistance * 2.5
+                        )
+                    end,
+
+                    Destroy = cleanup,
                 }
             end
 
@@ -1627,7 +2226,7 @@ function Nameless:CreateWindow(options)
                     SortOrder = Enum.SortOrder.LayoutOrder,
                 }, optionList)
 
-                local function positionPopup()
+                local function positionPopup(skipSize)
                     if not button.Parent then return end
 
                     local pos = button.AbsolutePosition
@@ -1650,16 +2249,51 @@ function Nameless:CreateWindow(options)
                     )
 
                     optionHolder.Position = UDim2.fromOffset(x, y)
-                    optionHolder.Size = UDim2.fromOffset(size.X, expanded and height or 0)
+
+                    if not skipSize then
+                        optionHolder.Size = UDim2.fromOffset(size.X, expanded and height or 0)
+                    end
+
+                    return height, size.X
                 end
+
+                local arrow = button:FindFirstChild("Arrow")
+                local openToken = 0
 
                 local function closePopup()
+                    if not expanded then return end
+
                     expanded = false
-                    optionHolder.Visible = false
-                    optionHolder.Size = UDim2.fromOffset(button.AbsoluteSize.X, 0)
+                    openToken = openToken + 1
+                    local token = openToken
+
+                    if arrow then
+                        tween(arrow, 0.35, { Rotation = 0 }, Enum.EasingStyle.Back)
+                    end
+
+                    tween(optionHolder, 0.2, {
+                        Size = UDim2.fromOffset(optionHolder.AbsoluteSize.X, 0)
+                    }, Enum.EasingStyle.Quart, Enum.EasingDirection.In)
+
+                    task.delay(0.21, function()
+                        if token == openToken and not expanded then
+                            optionHolder.Visible = false
+                        end
+                    end)
                 end
 
-                local function rebuildOptions()
+                -- Dropdown button hover
+                button.MouseEnter:Connect(function()
+                    tween(button, 0.2, {
+                        BackgroundColor3 = theme.SurfaceHover:Lerp(Color3.new(1, 1, 1), 0.06)
+                    })
+                end)
+
+                button.MouseLeave:Connect(function()
+                    tween(button, 0.2, { BackgroundColor3 = theme.SurfaceHover })
+                end)
+
+                local function rebuildOptions(animateIn)
                     for _, child in ipairs(optionList:GetChildren()) do
                         if child:IsA("TextButton") then
                             child:Destroy()
@@ -1698,6 +2332,15 @@ function Nameless:CreateWindow(options)
                             optionLabel.Size = UDim2.new(1, -16, 1, 0)
                             optionLabel.ZIndex = 153
 
+                            -- Options fade in one after another when the list opens
+                            if animateIn and index <= 10 then
+                                optionLabel.TextTransparency = 1
+
+                                tween(optionLabel, 0.3, {
+                                    TextTransparency = 0
+                                }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, 0.04 + index * 0.025)
+                            end
+
                             optionButton.MouseButton1Click:Connect(function()
                                 setSelected(option)
                                 rebuildOptions()
@@ -1708,11 +2351,11 @@ function Nameless:CreateWindow(options)
                             end)
 
                             optionButton.MouseEnter:Connect(function()
-                                optionButton.BackgroundColor3 = theme.SurfaceHover
+                                tween(optionButton, 0.15, { BackgroundColor3 = theme.SurfaceHover })
                             end)
 
                             optionButton.MouseLeave:Connect(function()
-                                optionButton.BackgroundColor3 = theme.Surface
+                                tween(optionButton, 0.15, { BackgroundColor3 = theme.Surface })
                             end)
                         end
                     end
@@ -1732,10 +2375,26 @@ function Nameless:CreateWindow(options)
 
                 local function openPopup()
                     expanded = true
+                    openToken = openToken + 1
                     optionHolder.Visible = true
+
                     if searchBox then searchBox.Text = "" end
-                    rebuildOptions()
-                    positionPopup()
+
+                    rebuildOptions(true)
+
+                    local height, width = positionPopup(true)
+
+                    if height then
+                        optionHolder.Size = UDim2.fromOffset(width, 0)
+
+                        tween(optionHolder, 0.35, {
+                            Size = UDim2.fromOffset(width, height)
+                        }, Enum.EasingStyle.Quint)
+                    end
+
+                    if arrow then
+                        tween(arrow, 0.4, { Rotation = 180 }, Enum.EasingStyle.Back)
+                    end
                 end
 
                 local function togglePopup()
@@ -1817,17 +2476,22 @@ function Nameless:CreateWindow(options)
 
                 if arrowAsset then
                     make("ImageLabel", {
+                        Name = "Arrow",
                         BackgroundTransparency = 1,
                         Image = arrowAsset,
                         ImageColor3 = theme.Muted,
-                        Position = UDim2.new(1, -25, 0, 10),
+                        AnchorPoint = Vector2.new(0.5, 0.5),
+                        Position = UDim2.new(1, -17, 0.5, 0),
                         Size = UDim2.fromOffset(16, 16),
                         ZIndex = 4,
                     }, button)
                 else
                     local arrow = textLabel(button, "⌄", 15, theme.Muted)
-                    arrow.Position = UDim2.new(1, -25, 0, 8)
+                    arrow.Name = "Arrow"
+                    arrow.AnchorPoint = Vector2.new(0.5, 0.5)
+                    arrow.Position = UDim2.new(1, -17, 0.5, -2)
                     arrow.Size = UDim2.fromOffset(18, 22)
+                    arrow.TextXAlignment = Enum.TextXAlignment.Center
                     arrow.ZIndex = 4
                 end
 
@@ -1916,17 +2580,22 @@ function Nameless:CreateWindow(options)
 
                 if arrowAsset then
                     make("ImageLabel", {
+                        Name = "Arrow",
                         BackgroundTransparency = 1,
                         Image = arrowAsset,
                         ImageColor3 = theme.Muted,
-                        Position = UDim2.new(1, -25, 0, 10),
+                        AnchorPoint = Vector2.new(0.5, 0.5),
+                        Position = UDim2.new(1, -17, 0.5, 0),
                         Size = UDim2.fromOffset(16, 16),
                         ZIndex = 4,
                     }, button)
                 else
                     local arrow = textLabel(button, "⌄", 15, theme.Muted)
-                    arrow.Position = UDim2.new(1, -25, 0, 8)
+                    arrow.Name = "Arrow"
+                    arrow.AnchorPoint = Vector2.new(0.5, 0.5)
+                    arrow.Position = UDim2.new(1, -17, 0.5, -2)
                     arrow.Size = UDim2.fromOffset(18, 22)
+                    arrow.TextXAlignment = Enum.TextXAlignment.Center
                     arrow.ZIndex = 4
                 end
 
@@ -2027,7 +2696,21 @@ function Nameless:CreateWindow(options)
                 corner(box, 7)
                 addPadding(box, 10, 10, 0, 0)
 
+                local boxStroke = stroke(box, theme.Border, 0.5)
+
+                box.Focused:Connect(function()
+                    tween(boxStroke, 0.3, {
+                        Color = theme.Accent,
+                        Transparency = 0,
+                    }, Enum.EasingStyle.Quint)
+                end)
+
                 box.FocusLost:Connect(function(enterPressed)
+                    tween(boxStroke, 0.3, {
+                        Color = theme.Border,
+                        Transparency = 0.5,
+                    }, Enum.EasingStyle.Quint)
+
                     safeCallback(config.Callback, box.Text, enterPressed)
                 end)
 
@@ -2077,9 +2760,15 @@ function Nameless:CreateWindow(options)
 
                 corner(button, 6)
 
+                pressable(button, 0.05)
+
                 button.MouseButton1Click:Connect(function()
                     listening = true
                     button.Text = "Press a key..."
+
+                    tween(button, 0.25, {
+                        BackgroundColor3 = theme.Accent
+                    }, Enum.EasingStyle.Quad)
                 end)
 
                 local connection = UserInputService.InputBegan:Connect(function(input, processed)
@@ -2088,6 +2777,10 @@ function Nameless:CreateWindow(options)
                             key = input.KeyCode
                             button.Text = key.Name
                             listening = false
+
+                            tween(button, 0.3, {
+                                BackgroundColor3 = theme.SurfaceHover
+                            }, Enum.EasingStyle.Quad)
                         end
                     elseif not processed and input.KeyCode == key then
                         safeCallback(config.Callback, key)
@@ -2110,6 +2803,8 @@ function Nameless:CreateWindow(options)
                     end,
                 }
             end
+
+            table.insert(tab.Sections, section)
 
             return section
         end
@@ -2151,8 +2846,15 @@ function Nameless:CreateWindow(options)
             pcall(refresh)
         end
 
-        if window.ActiveTab and not settingsOpen then
-            window.ActiveTab:Select()
+        local active = window.ActiveTab
+
+        if active and not settingsOpen then
+            local iconTarget = active.IconImage or active.IconLabel
+            local iconProperty = active.IconImage and "ImageColor3" or "TextColor3"
+
+            tween(iconTarget, 0.45, {
+                [iconProperty] = theme.Accent
+            }, Enum.EasingStyle.Quad)
         end
 
         updateCog()
@@ -2181,7 +2883,7 @@ function Nameless:CreateWindow(options)
         Callback = function(value)
             Data.ShowPlayerName = value
             saveData()
-            refreshProfile()
+            refreshProfile(true)
         end,
     })
 
@@ -2209,30 +2911,21 @@ function Nameless:CreateWindow(options)
 
         if open then
             for _, other in ipairs(window.Tabs) do
-                other.Page.Visible = false
-
-                tween(other.Button, 0.14, {
-                    BackgroundColor3 = theme.Sidebar
-                })
-
-                other.Label.TextColor3 = theme.Muted
-
-                if other.IconImage then
-                    other.IconImage.ImageColor3 = theme.Muted
-                else
-                    other.IconLabel.TextColor3 = theme.Muted
-                end
+                hidePage(other.Page)
+                paintTab(other, false)
             end
 
             settingsOpen = true
-            settingsTab.Page.Visible = true
+            playPageIn(settingsTab)
         else
-            if window.ActiveTab then
-                -- Selecting a tab closes the settings screen
-                window.ActiveTab:Select()
-            else
-                settingsOpen = false
-                settingsTab.Page.Visible = false
+            local active = window.ActiveTab
+
+            settingsOpen = false
+            hidePage(settingsTab.Page)
+
+            if active then
+                paintTab(active, true)
+                playPageIn(active)
             end
         end
 
