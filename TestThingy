@@ -15,6 +15,10 @@
     - Notifications and themes
     - Minimize / restore
     - Close confirmation
+    - Profile panel (headshot + welcome text) with settings cog
+    - Settings screen (show player name, theme color)
+    - Saved data via writefile (NamelessUILib/Global/Data.json)
+    - CoreGui in executors, PlayerGui in normal games / Studio
 
     Executor loader:
     local Nameless = loadstring(game:HttpGet(
@@ -24,11 +28,23 @@
 
 local Nameless = {}
 Nameless.__index = Nameless
-Nameless.Version = "1.0.0"
+Nameless.Version = "1.1.0"
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+
+--// Environment detection
+local IS_EXECUTOR = typeof(identifyexecutor) == "function"
+    or typeof(getexecutorname) == "function"
+    or typeof(getgenv) == "function"
+
+local CAN_SAVE = typeof(writefile) == "function"
+    and typeof(readfile) == "function"
+    and typeof(isfile) == "function"
+    and typeof(isfolder) == "function"
+    and typeof(makefolder) == "function"
 
 local DEFAULT_THEME = {
     Background = Color3.fromRGB(16, 17, 24),
@@ -43,6 +59,91 @@ local DEFAULT_THEME = {
     Success = Color3.fromRGB(74, 222, 128),
     Danger = Color3.fromRGB(248, 113, 113),
 }
+
+--// Accent color presets (Purple is the default)
+local THEME_ORDER = { "Purple", "Red", "Blue", "Green", "Orange", "Pink", "Cyan" }
+
+local THEME_PRESETS = {
+    Purple = Color3.fromRGB(139, 92, 246),
+    Red = Color3.fromRGB(239, 68, 68),
+    Blue = Color3.fromRGB(59, 130, 246),
+    Green = Color3.fromRGB(34, 197, 94),
+    Orange = Color3.fromRGB(249, 115, 22),
+    Pink = Color3.fromRGB(236, 72, 153),
+    Cyan = Color3.fromRGB(6, 182, 212),
+}
+
+--// Saved data (NamelessUILib/Global/Data.json)
+local DATA_FOLDER = "NamelessUILib"
+local GLOBAL_FOLDER = "NamelessUILib/Global"
+local DATA_FILE = "NamelessUILib/Global/Data.json"
+
+local Data = {
+    HasLoaded = false,
+    ShowPlayerName = true,
+    Theme = "Purple",
+}
+
+local wasReturning = false
+
+local function ensureFolders()
+    if not CAN_SAVE then return end
+
+    if not isfolder(DATA_FOLDER) then
+        makefolder(DATA_FOLDER)
+    end
+
+    if not isfolder(GLOBAL_FOLDER) then
+        makefolder(GLOBAL_FOLDER)
+    end
+end
+
+local function saveData()
+    if not CAN_SAVE then return end
+
+    local success, err = pcall(function()
+        ensureFolders()
+        writefile(DATA_FILE, HttpService:JSONEncode(Data))
+    end)
+
+    if not success then
+        warn("[Nameless UI] Could not save data: " .. tostring(err))
+    end
+end
+
+local function loadData()
+    if CAN_SAVE then
+        pcall(function()
+            if isfile(DATA_FILE) then
+                local decoded = HttpService:JSONDecode(readfile(DATA_FILE))
+
+                if typeof(decoded) == "table" then
+                    for key, value in pairs(decoded) do
+                        if Data[key] ~= nil and typeof(value) == typeof(Data[key]) then
+                            Data[key] = value
+                        end
+                    end
+                end
+            end
+        end)
+    end
+
+    if not THEME_PRESETS[Data.Theme] then
+        Data.Theme = "Purple"
+    end
+
+    -- Was the library loaded before this run?
+    wasReturning = Data.HasLoaded == true
+
+    Data.HasLoaded = true
+    saveData()
+
+    DEFAULT_THEME.Accent = THEME_PRESETS[Data.Theme]
+end
+
+loadData()
+
+Nameless.Data = Data
 
 --// Lucide
 local LUCIDE_URL =
@@ -159,6 +260,32 @@ local function normalizeImage(image)
     return tostring(image or "")
 end
 
+--// Picks CoreGui for executors, PlayerGui for normal games / Studio
+local function getGuiParent()
+    if IS_EXECUTOR then
+        local success, coreGui = pcall(function()
+            return game:GetService("CoreGui")
+        end)
+
+        if success and coreGui then
+            local canParent = pcall(function()
+                local test = Instance.new("Folder")
+                test.Parent = coreGui
+                test:Destroy()
+            end)
+
+            if canParent then
+                return coreGui
+            end
+        end
+    end
+
+    local player = Players.LocalPlayer
+    assert(player, "Nameless UI must be created from a LocalScript")
+
+    return player:WaitForChild("PlayerGui")
+end
+
 --// Theme
 function Nameless:SetTheme(theme)
     for key, value in pairs(theme or {}) do
@@ -187,14 +314,34 @@ function Nameless:CreateWindow(options)
 
     assert(player, "Nameless UI must be created from a LocalScript")
 
-    local playerGui = player:WaitForChild("PlayerGui")
+    local guiParent = getGuiParent()
+    local guiName = options.GuiName or "NamelessUI"
+
+    local oldGui = guiParent:FindFirstChild(guiName)
+
+    if oldGui then
+        oldGui:Destroy()
+    end
 
     local screenGui = make("ScreenGui", {
-        Name = options.GuiName or "NamelessUI",
+        Name = guiName,
         ResetOnSpawn = false,
         ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
         DisplayOrder = 100,
-    }, playerGui)
+    }, guiParent)
+
+    --// Accent registry (lets the theme color change live)
+    local accentRefreshers = {}
+
+    local function onAccent(callback)
+        table.insert(accentRefreshers, callback)
+    end
+
+    local function bindAccent(instance, property)
+        onAccent(function()
+            instance[property] = theme.Accent
+        end)
+    end
 
     local camera = workspace.CurrentCamera
     local viewport = camera and camera.ViewportSize or Vector2.new(1280, 720)
@@ -340,7 +487,7 @@ function Nameless:CreateWindow(options)
     }, screenGui)
 
     corner(restoreButton, 10)
-    stroke(restoreButton, theme.Accent, 0.2)
+    bindAccent(stroke(restoreButton, theme.Accent, 0.2), "Color")
 
     local destroyed = false
     local minimized = false
@@ -349,8 +496,10 @@ function Nameless:CreateWindow(options)
         ScreenGui = screenGui,
         Frame = root,
         Theme = theme,
+        Data = Data,
         Tabs = {},
         ActiveTab = nil,
+        SettingsTab = nil,
     }
 
     --// Minimize and restore
@@ -562,6 +711,8 @@ function Nameless:CreateWindow(options)
     end)
 
     --// Sidebar
+    local PROFILE_HEIGHT = 76
+
     local sidebar = make("Frame", {
         Name = "Sidebar",
         Position = UDim2.fromOffset(0, 54),
@@ -575,12 +726,14 @@ function Nameless:CreateWindow(options)
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         Position = UDim2.fromOffset(0, 12),
-        Size = UDim2.new(1, 0, 1, -24),
+        Size = UDim2.new(1, 0, 1, -(12 + PROFILE_HEIGHT + 16)),
         CanvasSize = UDim2.new(),
         AutomaticCanvasSize = Enum.AutomaticSize.Y,
         ScrollBarThickness = 3,
         ScrollBarImageColor3 = theme.Accent,
     }, sidebar)
+
+    bindAccent(tabList, "ScrollBarImageColor3")
 
     make("UIListLayout", {
         Padding = UDim.new(0, 6),
@@ -588,6 +741,113 @@ function Nameless:CreateWindow(options)
     }, tabList)
 
     addPadding(tabList, 10, 10, 4, 4)
+
+    --// Profile panel (bottom left)
+    local settingsTab
+    local settingsOpen = false
+
+    local profile = make("Frame", {
+        Name = "Profile",
+        AnchorPoint = Vector2.new(0, 1),
+        Position = UDim2.new(0, 8, 1, -8),
+        Size = UDim2.new(1, -16, 0, PROFILE_HEIGHT),
+        BackgroundColor3 = theme.Surface,
+        BorderSizePixel = 0,
+    }, sidebar)
+
+    corner(profile, 9)
+    stroke(profile, theme.Border, 0.25)
+
+    local avatar = make("ImageLabel", {
+        Name = "Avatar",
+        BackgroundColor3 = theme.SurfaceHover,
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(9, 9),
+        Size = UDim2.fromOffset(34, 34),
+        Image = "",
+    }, profile)
+
+    corner(avatar, 17)
+
+    local avatarStroke = stroke(avatar, theme.Accent, 0)
+    avatarStroke.Thickness = 2
+    bindAccent(avatarStroke, "Color")
+
+    task.spawn(function()
+        local success, thumbnail = pcall(function()
+            return Players:GetUserThumbnailAsync(
+                player.UserId,
+                Enum.ThumbnailType.HeadShot,
+                Enum.ThumbnailSize.Size100x100
+            )
+        end)
+
+        if success and thumbnail and avatar.Parent then
+            avatar.Image = thumbnail
+        end
+    end)
+
+    local cog = make("TextButton", {
+        Name = "SettingsButton",
+        Text = "",
+        AutoButtonColor = false,
+        BackgroundColor3 = theme.SurfaceHover,
+        BorderSizePixel = 0,
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -9, 0, 11),
+        Size = UDim2.fromOffset(30, 30),
+    }, profile)
+
+    corner(cog, 8)
+
+    local cogAsset = Nameless:GetIcon("settings")
+    local cogIcon
+
+    if cogAsset then
+        cogIcon = make("ImageLabel", {
+            BackgroundTransparency = 1,
+            Image = cogAsset,
+            ImageColor3 = theme.Muted,
+            Size = UDim2.fromOffset(16, 16),
+            Position = UDim2.fromOffset(7, 7),
+        }, cog)
+    else
+        cog.Text = "⚙"
+        cog.TextSize = 16
+        cog.Font = Enum.Font.Gotham
+        cog.TextColor3 = theme.Muted
+    end
+
+    local welcomeLabel = textLabel(profile, "Welcome,", 10, theme.Muted)
+    welcomeLabel.Position = UDim2.fromOffset(10, 47)
+    welcomeLabel.Size = UDim2.new(1, -20, 0, 12)
+    welcomeLabel.TextTruncate = Enum.TextTruncate.AtEnd
+
+    local nameLabel = textLabel(profile, "User", 12, theme.Text, Enum.Font.GothamBold)
+    nameLabel.Position = UDim2.fromOffset(10, 59)
+    nameLabel.Size = UDim2.new(1, -20, 0, 14)
+    nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+
+    local function refreshProfile()
+        welcomeLabel.Text = wasReturning and "Welcome back," or "Welcome,"
+        nameLabel.Text = Data.ShowPlayerName and player.DisplayName or "User"
+    end
+
+    refreshProfile()
+
+    local function updateCog()
+        tween(cog, 0.14, {
+            BackgroundColor3 = settingsOpen and theme.Accent or theme.SurfaceHover
+        })
+
+        local color = settingsOpen and Color3.new(1, 1, 1) or theme.Muted
+
+        if cogIcon then
+            cogIcon.ImageColor3 = color
+        else
+            cog.TextColor3 = color
+        end
+    end
 
     local content = make("Frame", {
         Name = "Content",
@@ -739,8 +999,16 @@ function Nameless:CreateWindow(options)
     function window:CreateTab(tabOptions)
         tabOptions = tabOptions or {}
 
+        local isInternal = tabOptions.Internal == true
         local tabName = tabOptions.Name or ("Tab " .. (#self.Tabs + 1))
         local iconName = tabOptions.Icon or "circle"
+
+        -- Internal tabs (like Settings) have no sidebar button
+        local buttonParent = tabList
+
+        if isInternal then
+            buttonParent = nil
+        end
 
         local tabButton = make("TextButton", {
             Name = tabName .. "Button",
@@ -749,7 +1017,7 @@ function Nameless:CreateWindow(options)
             BackgroundColor3 = theme.Sidebar,
             BorderSizePixel = 0,
             Size = UDim2.new(1, 0, 0, 38),
-        }, tabList)
+        }, buttonParent)
 
         corner(tabButton, 7)
 
@@ -796,6 +1064,8 @@ function Nameless:CreateWindow(options)
             Visible = false,
         }, content)
 
+        bindAccent(page, "ScrollBarImageColor3")
+
         make("UIListLayout", {
             Padding = UDim.new(0, 12),
             SortOrder = Enum.SortOrder.LayoutOrder,
@@ -814,6 +1084,17 @@ function Nameless:CreateWindow(options)
         }
 
         function tab:Select()
+            -- Leave the settings screen if it's open
+            if settingsOpen then
+                settingsOpen = false
+
+                if settingsTab then
+                    settingsTab.Page.Visible = false
+                end
+
+                updateCog()
+            end
+
             for _, other in ipairs(window.Tabs) do
                 other.Page.Visible = false
 
@@ -867,6 +1148,8 @@ function Nameless:CreateWindow(options)
                 theme.Accent,
                 Enum.Font.GothamBold
             )
+
+            bindAccent(sectionTitle, "TextColor3")
 
             sectionTitle.Position = UDim2.fromOffset(13, 8)
             sectionTitle.Size = UDim2.new(1, -26, 0, 20)
@@ -1120,6 +1403,10 @@ function Nameless:CreateWindow(options)
 
                 corner(knob, 20)
 
+                onAccent(function()
+                    track.BackgroundColor3 = value and theme.Accent or theme.Border
+                end)
+
                 local function set(nextValue, fire)
                     value = nextValue == true
 
@@ -1198,6 +1485,7 @@ function Nameless:CreateWindow(options)
                 }, bar)
 
                 corner(fill, 8)
+                bindAccent(fill, "BackgroundColor3")
 
                 local knob = make("Frame", {
                     BackgroundColor3 = Color3.new(1, 1, 1),
@@ -1331,6 +1619,8 @@ function Nameless:CreateWindow(options)
                     ScrollBarImageColor3 = theme.Accent,
                     ZIndex = 151,
                 }, optionHolder)
+
+                bindAccent(optionList, "ScrollBarImageColor3")
 
                 make("UIListLayout", {
                     Padding = UDim.new(0, 2),
@@ -1824,7 +2114,9 @@ function Nameless:CreateWindow(options)
             return section
         end
 
-        table.insert(self.Tabs, tab)
+        if not isInternal then
+            table.insert(self.Tabs, tab)
+        end
 
         tabButton.MouseButton1Click:Connect(function()
             tab:Select()
@@ -1846,11 +2138,117 @@ function Nameless:CreateWindow(options)
             end
         end)
 
-        if #self.Tabs == 1 then
+        if not isInternal and #self.Tabs == 1 then
             tab:Select()
         end
 
         return tab
+    end
+
+    --// Live accent updating
+    local function applyAccent()
+        for _, refresh in ipairs(accentRefreshers) do
+            pcall(refresh)
+        end
+
+        if window.ActiveTab and not settingsOpen then
+            window.ActiveTab:Select()
+        end
+
+        updateCog()
+    end
+
+    function window:SetAccent(color)
+        theme.Accent = color
+        DEFAULT_THEME.Accent = color
+        applyAccent()
+    end
+
+    --// Settings screen (not a real tab, opened with the cog)
+    settingsTab = window:CreateTab({
+        Name = "Settings",
+        Icon = "settings",
+        Internal = true,
+    })
+
+    window.SettingsTab = settingsTab
+
+    local profileSection = settingsTab:CreateSection("Profile")
+
+    profileSection:CreateToggle({
+        Name = "Show player name",
+        Default = Data.ShowPlayerName,
+        Callback = function(value)
+            Data.ShowPlayerName = value
+            saveData()
+            refreshProfile()
+        end,
+    })
+
+    local appearanceSection = settingsTab:CreateSection("Appearance")
+
+    appearanceSection:CreateDropdown({
+        Name = "Theme color",
+        Options = THEME_ORDER,
+        Default = Data.Theme,
+        Searchable = false,
+        PopupHeight = 150,
+        Callback = function(name)
+            local color = THEME_PRESETS[name]
+
+            if color then
+                Data.Theme = name
+                saveData()
+                window:SetAccent(color)
+            end
+        end,
+    })
+
+    local function setSettingsOpen(open)
+        if open == settingsOpen then return end
+
+        if open then
+            for _, other in ipairs(window.Tabs) do
+                other.Page.Visible = false
+
+                tween(other.Button, 0.14, {
+                    BackgroundColor3 = theme.Sidebar
+                })
+
+                other.Label.TextColor3 = theme.Muted
+
+                if other.IconImage then
+                    other.IconImage.ImageColor3 = theme.Muted
+                else
+                    other.IconLabel.TextColor3 = theme.Muted
+                end
+            end
+
+            settingsOpen = true
+            settingsTab.Page.Visible = true
+        else
+            if window.ActiveTab then
+                -- Selecting a tab closes the settings screen
+                window.ActiveTab:Select()
+            else
+                settingsOpen = false
+                settingsTab.Page.Visible = false
+            end
+        end
+
+        updateCog()
+    end
+
+    cog.MouseButton1Click:Connect(function()
+        setSettingsOpen(not settingsOpen)
+    end)
+
+    function window:OpenSettings()
+        setSettingsOpen(true)
+    end
+
+    function window:CloseSettings()
+        setSettingsOpen(false)
     end
 
     return window
