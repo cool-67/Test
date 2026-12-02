@@ -463,11 +463,12 @@ function Nameless:CreateWindow(options)
         oldGui:Destroy()
     end
 
-    local screenGui = make("ScreenGui", {
+     local screenGui = make("ScreenGui", {
         Name = guiName,
         ResetOnSpawn = false,
         ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
         DisplayOrder = 100,
+        ScreenInsets = Enum.ScreenInsets.None,
     }, guiParent)
 
     --// Accent registry (lets the theme color change live)
